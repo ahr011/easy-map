@@ -16,6 +16,7 @@
     { code: 'HP8', label: '병원', icon: '🏥', prio: 200 }
   ];
   var FAV_KEY = 'easymap.favorites.v1';
+  var GPS_OK_KEY = 'easy_map_gps_ok';
   var SMALL_CLINIC = /(의원|치과|한의원|약국|동물|요양|보건소|클리닉)/;
   var NOT_A_BUILDING = /(ATM|자동화점|365코너|무인|주차장|충전소|편의점|부스)/i;
   var WALK_M_PER_MIN = 67;   // 시속 4km
@@ -211,6 +212,7 @@
     S.myLoc = p;
     S.gpsState = 'ok';
     S.gpsCode = 0;
+    try { localStorage.setItem(GPS_OK_KEY, '1'); } catch (e) { }
     paintOriginChip();
     renderGpsCard();
     notice('home-notice', '');
@@ -220,6 +222,9 @@
   function gpsFail(err) {
     S.gpsState = 'fail';
     S.gpsCode = (err && err.code) || 0;
+    if (err && err.code === 1) {
+      try { localStorage.removeItem(GPS_OK_KEY); } catch (e) { }
+    }
     paintOriginChip();
     renderGpsCard();
     notice('home-notice', '');
@@ -245,7 +250,12 @@
 
     if (navigator.permissions && navigator.permissions.query) {
       navigator.permissions.query({ name: 'geolocation' }).then(function (st) {
-        if (st.state === 'granted') {
+        var remembered = false;
+        try { remembered = localStorage.getItem(GPS_OK_KEY) === '1'; } catch (e) { }
+        if (st.state === 'granted' || (st.state !== 'denied' && remembered)) {
+          // 이미 허용한 적 있음 → 버튼을 다시 누르지 않아도 바로 현재 위치를 잡아요
+          var card = $('gps-card');
+          if (card) card.classList.add('hidden');
           requestGps().then(gpsOk).catch(gpsFail);
         } else if (st.state === 'denied') {
           gpsFail({ code: 1 });
