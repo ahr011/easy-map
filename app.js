@@ -626,7 +626,7 @@
 
 
   /* ---------------------------------------------------------------- 빠른 요약 (실제 도보 경로) */
-  /* 현재 위치에서 목적지까지 실제 걸을 수 있는 가장 짧은 길을 받아옵니다.
+  /* 현재 위치에서 목적지까지 큰길 위주로 단순하게 걸을 수 있는 길을 받아옵니다.
    * 실패하면 기존 직선 랜드마크 약도로 돌아갑니다. */
 
   /* 카카오 도보/대중교통 경로 (프록시 경유). 프록시가 없으면 실패하고 OSM으로 넘어갑니다. */
@@ -651,7 +651,8 @@
   }
 
   function fetchKakaoWalk(A, B, originName, destName) {
-    return fetchKakao('/walk', A, B, originName, destName, '&route_mode=SHORTEST').then(function (d) {
+    // 부모님용: 최단거리보다 큰길로 단순하게 가는 길을 우선합니다
+    return fetchKakao('/walk', A, B, originName, destName, '&route_mode=BROAD_FIRST').then(function (d) {
       if (!d || d.status !== 'OK' || !d.route) throw new Error('kakao-walk-' + (d && d.status));
       var coords = [], steps = [], cum = 0;
       (d.route.legs || []).forEach(function (leg) {
@@ -666,7 +667,8 @@
           });
           steps.push({
             cum: cum, modifier: '', guidance: pr.guidance || '', name: '',
-            distAfter: Number(pr.distance) || 0
+            distAfter: Number(pr.distance) || 0,
+            latlng: pts[0] || null, endLatlng: pts[pts.length - 1] || null
           });
           cum += Number(pr.distance) || 0;
         });
@@ -821,7 +823,9 @@
           type: (st.maneuver && st.maneuver.type) || '',
           modifier: (st.maneuver && st.maneuver.modifier) || '',
           name: st.name || '',
-          distAfter: Number(st.distance) || 0
+          distAfter: Number(st.distance) || 0,
+          latlng: (st.maneuver && st.maneuver.location)
+            ? { lat: Number(st.maneuver.location[1]), lng: Number(st.maneuver.location[0]) } : null
         });
         cum += Number(st.distance) || 0;
       });
@@ -913,38 +917,83 @@
   }
 
   /* 실제 도보 경로 위에 1번(출발)부터 목적지까지 번호 포인트를 만듭니다.
-   * 포인트는 크게 꺾는 곳을 우선으로, 너무 많지 않게(최대 8개) 고릅니다. */
+   * 카카오 경로에서 방향이 꺾이는 곳·횡단보도를 모두 번호로 만들고,
+   * 너무 가까운 것만 하나로 합칩니다. 긴 직선 구간은 중간 번호를 넣습니다. */
   async function buildSummaryPoints(origin, dest, route) {
     var A = origin.latlng, B = { lat: dest.lat, lng: dest.lng };
     var D = route.distM;
-    var wantMid = D < 350 ? 0 : D < 800 ? 1 : D < 1500 ? 2 : D < 2500 ? 3 : D < 4000 ? 4 : D < 6000 ? 5 : 6;
 
-    var cands = route.steps.filter(function (st) {
-      var turnGuide = /(왼쪽|오른쪽|횡단보도|건너|꺾|회전)/.test(st.guidance || '');
-      return st.type !== 'depart' && st.type !== 'arrive' &&
-        st.cum > 100 && st.cum < D - 100 && (turnSharp(st.modifier) > 0 || turnGuide);
+    function stepBearing(st) {
+      if (st.latlng && st.endLatlng && hav(st.latlng, st.endLatlng) > 5) {
+        return bearing(st.latlng, st.endLatlng);
+      }
+      var from = routePointAt(st.cum);
+      var to = routePointAt(Math.min(D, st.cum + Math.max(30, st.distAfter || 0)));
+      return (from && to) ? bearing(from, to) : null;
+    }
+    function angleDiff(a, b) {
+      var d = Math.abs(a - b) % 360;
+      return d > 180 ? 360 - d : d;
+    }
+
+    var cands = [];
+    route.steps.forEach(function (st, idx) {
+      if (idx === 0 || st.type === 'depart' || st.type === 'arrive') return;
+      if (st.cum < 35 || st.cum > D - 35) return;
+      var guide = st.guidance || '';
+      var crosswalk = /(횡단보도|건너)/.test(guide);
+      var turnGuide = /(왼쪽|오른쪽|꺾|회전|진출|진입)/.test(guide);
+      var prev = route.steps[idx - 1];
+      var b0 = stepBearing(prev), b1 = stepBearing(st);
+      var turn = (b0 !== null && b1 !== null) ? angleDiff(b0, b1) : 0;
+      var signed = (b0 !== null && b1 !== null) ? ((b1 - b0 + 540) % 360) - 180 : 0;
+      var sharp = turnSharp(st.modifier || '');
+      if (!crosswalk && !turnGuide && turn < 28 && sharp === 0) return;
+      var modifier = st.modifier || '';
+      if (!modifier) {
+        if (turn >= 55) modifier = signed > 0 ? 'right' : 'left';
+        else if (turn >= 28) modifier = signed > 0 ? 'slight right' : 'slight left';
+        else modifier = crosswalk ? 'crosswalk' : 'straight';
+      }
+      var roadMatch = guide.match(/\(([^)]+)\)\s*$/);
+      cands.push({
+        cum: st.cum, modifier: modifier, road: st.name || (roadMatch ? roadMatch[1] : ''),
+        guidance: guide, crosswalk: crosswalk,
+        prio: turn + sharp * 35 + (crosswalk ? 45 : 0) + (turnGuide ? 20 : 0)
+      });
     });
 
+    // 45m 안에 겹치는 후보는 더 중요한 하나만 남깁니다
+    cands.sort(function (x, y) { return x.cum - y.cum; });
     var mids = [];
-    for (var i = 0; i < wantMid; i++) {
-      var ideal = D * (i + 1) / (wantMid + 1);
-      var sorted = cands.slice().sort(function (x, y) {
-        var sx = Math.abs(x.cum - ideal) - turnSharp(x.modifier) * 45 - (x.guidance ? 30 : 0);
-        var sy = Math.abs(y.cum - ideal) - turnSharp(y.modifier) * 45 - (y.guidance ? 30 : 0);
-        return sx - sy;
+    cands.forEach(function (c) {
+      var last = mids[mids.length - 1];
+      if (last && c.cum - last.cum < 45) {
+        if (c.prio > last.prio) mids[mids.length - 1] = c;
+      } else {
+        mids.push(c);
+      }
+    });
+
+    // 번호 사이가 420m 넘게 벌어지면 직선 중간 번호를 넣습니다
+    var filled = [], prevCum = 0;
+    mids.concat([{ cum: D, endMark: true }]).forEach(function (m) {
+      while (m.cum - prevCum > 420) {
+        prevCum += 360;
+        if (D - prevCum < 80) break;
+        filled.push({ cum: prevCum, modifier: 'straight', road: '', guidance: '', prio: 0 });
+      }
+      if (!m.endMark) { filled.push(m); prevCum = m.cum; }
+    });
+    mids = filled;
+
+    // 그래도 너무 많으면 덜 꺾이는 곳부터 뺍니다 (최대 중간 14개)
+    while (mids.length > 14) {
+      var dropIdx = 0, dropPrio = Infinity;
+      mids.forEach(function (m, i) {
+        if ((m.prio || 0) < dropPrio) { dropPrio = m.prio || 0; dropIdx = i; }
       });
-      var prevCum = mids.length ? mids[mids.length - 1].cum : 0;
-      var picked = null;
-      for (var j = 0; j < sorted.length; j++) {
-        if (sorted[j].cum - prevCum >= 120 && D - sorted[j].cum >= 100) { picked = sorted[j]; break; }
-      }
-      if (picked) {
-        mids.push({ cum: picked.cum, modifier: picked.modifier, road: picked.name, guidance: picked.guidance || '' });
-      } else if (ideal - prevCum >= 120 && D - ideal >= 100) {
-        var road = '';
-        route.steps.forEach(function (st) { if (st.cum <= ideal) road = st.name || road; });
-        mids.push({ cum: ideal, modifier: 'straight', road: road });
-      }
+      mids.splice(dropIdx, 1);
     }
     mids.sort(function (x, y) { return x.cum - y.cum; });
 
@@ -956,11 +1005,18 @@
       aimBearing: bearing(A, routePointAt(Math.min(D, 45)) || B)
     });
 
+    var landmarks = await Promise.all(mids.map(function (m) {
+      return landmarkNear(routePointAt(m.cum));
+    }));
     for (var k = 0; k < mids.length; k++) {
       var m = mids[k];
       var at = routePointAt(m.cum);
-      var lm = await landmarkNear(at);
-      var tt = m.guidance ? m.guidance : turnText(m.modifier);
+      var lm = landmarks[k];
+      var tt;
+      if (m.crosswalk) tt = '여기서 횡단보도를 건너요';
+      else if (m.modifier && m.modifier !== 'straight') tt = turnText(m.modifier);
+      else if (m.guidance && !/^\d+m 이동/.test(m.guidance)) tt = m.guidance;
+      else tt = '곧장 가요';
       var name, kindLabel, icon, addr = '';
       if (lm) {
         name = lm.name;
@@ -1396,7 +1452,7 @@
       return;
     }
     el.textContent = '모두 약 ' + fmtDist(sum) + ' · 걸어서 ' + fmtMin(sum) +
-      (S.routeIsReal ? ' · 가장 짧은 길' : '');
+      (S.routeIsReal ? ' · 큰길 우선' : '');
   }
 
   function updateGuidance(force) {
