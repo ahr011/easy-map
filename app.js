@@ -2005,6 +2005,12 @@
     }
   }
 
+  /* iOS 인앱 브라우저 판별: CSS 미디어쿼리가 안 걸리는 환경이 있어 JS로 확실히 표시합니다.
+     홈 화면에 추가해 전체 화면(standalone)으로 연 경우는 도구막대가 없으므로 제외합니다. */
+  var isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isStandalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  if (isIos && !isStandalone) document.documentElement.classList.add('ios-browser');
+
   function boot() {
     bind();
     autoCompass();

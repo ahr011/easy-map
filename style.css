@@ -365,12 +365,10 @@ button.mk:active{transform:scale(.92)}
    그래서 도구막대가 덮는 높이(실측 약 57pt)보다 넉넉하게 아래 여백을 따로 둬서
    번호 버튼이 도구막대 위에 다 보이게 합니다.
    88px에서는 번호 버튼 아래쪽이 도구막대에 반쯤 걸려서 120px로 더 올렸습니다.
+   CSS 미디어쿼리는 iOS 인앱 브라우저에서 확실히 걸리지 않아서,
+   app.js가 초기화 때 iOS 브라우저 여부를 판별해 html.ios-browser 클래스를 붙입니다.
    (홈 화면에 추가해 전체 화면으로 열면 도구막대가 없어 기본 여백 + safe-area만 씁니다) */
-@supports (-webkit-touch-callout: none){
-  @media (hover: none) and (pointer: coarse) and (display-mode: browser){
-    .screen.rv-screen{--rv-foot-b:calc(120px + env(safe-area-inset-bottom, 0px))}
-  }
-}
+html.ios-browser .screen.rv-screen{--rv-foot-b:calc(120px + env(safe-area-inset-bottom, 0px))}
 .roadview{position:absolute;inset:0;width:100%;height:100%;background:#2a2f36}
 .rv-head{
   position:absolute;top:0;left:0;right:0;z-index:35;
