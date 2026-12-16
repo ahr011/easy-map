@@ -1097,6 +1097,8 @@
     try { prevPano = S.rv.getPanoId(); } catch (e) { }
 
     S.rvNavBusy = true;
+    clearTimeout(rvGo.guard);
+    rvGo.guard = setTimeout(function () { S.rvNavBusy = false; }, 6000);
     S.rvIdx = idx;
     S.rvArrived = idx >= n - 1;
     rvMessage('');
@@ -1193,8 +1195,8 @@
   }
 
   function openRoadviewHere() {
-    var idx = Math.min(S.targetIdx, S.points.length - 1);
-    var p = S.points[idx] || S.points[0] || null;
+    // 출발지(또는 지금 내 위치)부터 목적지까지 쭉 보여 줍니다
+    var p = S.points[0] || null;
     if (S.points[0] && S.points[0].name === ME_LABEL && S.myLoc) {
       p = { name: '지금 이 자리', latlng: S.myLoc };
     }
