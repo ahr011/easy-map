@@ -264,8 +264,8 @@ body{
 .me-ring{
   position:absolute;z-index:1;left:50%;top:50%;
   width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
-  background:radial-gradient(circle, rgba(11,87,208,.30) 0%, rgba(11,87,208,.16) 55%, rgba(11,87,208,0) 72%);
-  box-shadow:0 0 0 5px rgba(11,87,208,.10);
+  background:radial-gradient(circle, rgba(11,87,208,.42) 0%, rgba(11,87,208,.24) 50%, rgba(11,87,208,.08) 68%, rgba(11,87,208,0) 78%);
+  box-shadow:0 0 14px 6px rgba(11,87,208,.22);
   animation:mePulse 2.4s ease-out infinite;
   pointer-events:none;
 }
