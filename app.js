@@ -5,6 +5,24 @@
 (function () {
   'use strict';
 
+  /* 모바일 크롬/사파리 아래 막대가 나타나도 로드뷰 하단이 가려지지 않게
+     실제로 보이는 화면 아래쪽에 하단 바를 붙입니다 (숫자 위치 고정) */
+  function fitRvFoot() {
+    var foot = document.querySelector('.rv-foot');
+    if (!foot) return;
+    var vv = window.visualViewport;
+    var hidden = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    foot.style.bottom = hidden + 'px';
+  }
+  document.addEventListener('DOMContentLoaded', fitRvFoot);
+  window.addEventListener('resize', fitRvFoot);
+  window.addEventListener('orientationchange', function () { setTimeout(fitRvFoot, 250); });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitRvFoot);
+    window.visualViewport.addEventListener('scroll', fitRvFoot);
+  }
+  setInterval(fitRvFoot, 1000);
+
 
   /* ---------------------------------------------------------------- 상수 */
   var CATS = [
