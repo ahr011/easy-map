@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>초간단 약도</title>
+<meta name="description" content="어디로 갈지만 고르면 큰 약도와 실제 사진으로 길을 알려 주는 아주 쉬운 지도" />
+<meta name="theme-color" content="#0b57d0" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="초간단 약도" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="icon-180.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ============ 첫 화면: 목적지 고르기 ============ -->
+<section class="screen" id="screen-home">
+  <header class="home-head">
+    <h1 class="home-title">어디로 갈까요?</h1>
+    <p class="home-sub">가고 싶은 곳 이름을 적고 <b>찾기</b>를 누르세요</p>
+  </header>
+
+  <div class="search-block">
+    <label class="sr-only" for="q">가고 싶은 곳</label>
+    <input id="q" class="big-input" type="search" inputmode="search" enterkeyhint="search"
+           placeholder="예: 구산역, 서울병원, 이마트" autocomplete="off" />
+    <button id="btn-search" class="big-btn primary" type="button">찾기</button>
+  </div>
+
+  <div id="home-notice" class="notice hidden" role="status"></div>
+
+  <!-- 위치(GPS) 권한 안내 카드 -->
+  <div id="gps-card" class="gps-card hidden">
+    <h2 class="gps-card-title">📍 위치를 알려 주세요</h2>
+    <p id="gps-card-text" class="gps-card-text">
+      지금 서 있는 곳에서 출발하는 길을 알려 드려요.<br>
+      화면에 위치를 물으면 <b>허용</b>을 눌러 주세요.
+    </p>
+    <button id="btn-gps-allow" class="big-btn primary" type="button">📍 내 위치 쓰기 (허용)</button>
+    <button id="btn-gps-manual" class="big-btn ghost" type="button">🏁 출발지 직접 정하기</button>
+  </div>
+
+  <div class="origin-row">
+    <span class="origin-label">출발하는 곳</span>
+    <button id="btn-origin" class="origin-chip" type="button">
+      <span id="origin-text">📍 내 위치 (확인 중…)</span>
+      <span class="origin-edit">바꾸기</span>
+    </button>
+  </div>
+
+  <section id="origin-panel" class="panel hidden" aria-label="출발지 정하기">
+    <h2 class="panel-title">출발하는 곳을 골라 주세요</h2>
+    <div class="search-block small">
+      <label class="sr-only" for="q-origin">출발지 검색</label>
+      <input id="q-origin" class="big-input" type="search" enterkeyhint="search"
+             placeholder="예: 우리 집, 구산역" autocomplete="off" />
+      <button id="btn-origin-search" class="big-btn primary" type="button">찾기</button>
+    </div>
+    <button id="btn-origin-gps" class="big-btn ghost" type="button">📍 다시 내 위치로</button>
+    <div id="origin-results" class="card-list"></div>
+  </section>
+
+  <div id="home-results-wrap" class="hidden">
+    <h2 class="sec-title">찾은 곳</h2>
+    <div id="home-results" class="card-list"></div>
+  </div>
+
+  <section class="fav-section">
+    <h2 class="sec-title">자주 가는 곳</h2>
+    <div id="fav-list" class="card-list"></div>
+    <button id="btn-fav-add" class="big-btn dashed" type="button">+ 자주 가는 곳 추가</button>
+  </section>
+
+  <section id="fav-panel" class="panel hidden" aria-label="자주 가는 곳 추가">
+    <h2 class="panel-title">자주 가는 곳 추가</h2>
+    <label class="field-label" for="fav-name">부르기 쉬운 이름</label>
+    <input id="fav-name" class="big-input" type="text" placeholder="예: 집, 병원, 마트" autocomplete="off" />
+    <label class="field-label" for="fav-q">장소 찾기</label>
+    <div class="search-block small">
+      <input id="fav-q" class="big-input" type="search" enterkeyhint="search"
+             placeholder="예: 구산역" autocomplete="off" />
+      <button id="btn-fav-search" class="big-btn primary" type="button">찾기</button>
+    </div>
+    <div id="fav-results" class="card-list"></div>
+    <button id="btn-fav-cancel" class="big-btn ghost" type="button">그만두기</button>
+  </section>
+
+  <p class="foot-note">지도·로드뷰 사진: 카카오맵</p>
+</section>
+
+<!-- ============ 약도 화면 ============ -->
+<section class="screen hidden" id="screen-route">
+  <header class="route-head">
+    <button id="btn-home" class="round-btn" type="button" aria-label="처음으로">←</button>
+    <div class="route-head-text">
+      <span class="route-eyebrow">여기로 가요</span>
+      <h1 id="dest-name" class="route-title">도착지</h1>
+    </div>
+    <button id="btn-compass" class="compass-btn" type="button" aria-pressed="false">🧭 나침반 켜기</button>
+  </header>
+
+  <div id="route-notice" class="notice hidden" role="status"></div>
+
+  <div class="guidance" id="guidance">
+    <div class="guidance-arrow" id="guidance-arrow">⬆</div>
+    <div class="guidance-text">
+      <div id="guidance-main" class="guidance-main">길을 찾는 중…</div>
+      <div id="guidance-sub" class="guidance-sub"></div>
+    </div>
+  </div>
+
+  <div id="map" class="map" role="img" aria-label="약도 지도"></div>
+
+  <h2 class="sec-title">이렇게 가세요</h2>
+  <div id="steps" class="steps" aria-live="polite"></div>
+
+  <div class="bottom-bar">
+    <button id="btn-roadview" class="big-btn primary rv-btn" type="button">📷 지금 이 자리 실제 사진 보기</button>
+    <a id="btn-kakaomap" class="big-btn ghost" href="#" target="_blank" rel="noopener">카카오맵 앱으로 길찾기</a>
+  </div>
+</section>
+
+<!-- ============ 로드뷰 화면 ============ -->
+<section class="screen rv-screen hidden" id="screen-roadview">
+  <div class="rv-head">
+    <button id="btn-rv-back" class="round-btn light" type="button" aria-label="약도로 돌아가기">←</button>
+    <div class="rv-head-text">
+      <span class="route-eyebrow light">실제 모습</span>
+      <h1 id="rv-title" class="rv-title">로드뷰</h1>
+    </div>
+  </div>
+  <div id="roadview" class="roadview"></div>
+  <div id="rv-msg" class="rv-msg hidden"></div>
+  <div class="rv-foot">
+    <button id="btn-rv-back2" class="big-btn primary" type="button">🗺️ 약도로 돌아가기</button>
+    <p class="rv-hint">사진을 손가락으로 끌면 둘러볼 수 있어요</p>
+  </div>
+</section>
+
+<script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=f8dab401b7d002655b4df23026b97da2&libraries=services&autoload=false"></script>
+<script src="app.js"></script>
+</body>
+</html>

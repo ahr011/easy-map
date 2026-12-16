@@ -1,0 +1,1140 @@
+/* 초간단 약도 · 로드뷰
+ * 부모님용 초간단 길찾기 웹앱
+ * 카카오맵 JavaScript SDK (services) 사용
+ */
+(function () {
+  'use strict';
+
+  /* ---------------------------------------------------------------- 상수 */
+  var CATS = [
+    { code: 'SW8', label: '지하철역', icon: '🚇', prio: 0 },
+    { code: 'MT1', label: '대형마트', icon: '🛒', prio: 60 },
+    { code: 'HP8', label: '병원', icon: '🏥', prio: 80 },
+    { code: 'PO3', label: '공공기관', icon: '🏛️', prio: 120 },
+    { code: 'BK9', label: '은행', icon: '🏦', prio: 150 }
+  ];
+  var FAV_KEY = 'easymap.favorites.v1';
+  var WALK_M_PER_MIN = 67;   // 시속 4km
+  var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
+
+  /* ---------------------------------------------------------------- 상태 */
+  var S = {
+    ready: false,
+    myLoc: null,        // {lat,lng} GPS
+    heading: null,      // 도(°) · 0 = 북쪽
+    absHeading: false,  // 절대(지자기) 방향 값을 받았는지
+    compassOn: false,
+    watchId: null,
+    gpsState: 'idle',   // idle | ok | denied | error
+    gpsError: '',
+    originPlace: null,  // {name, addr, lat, lng} 수동 출발지
+    dest: null,
+    points: [],         // [{role, name, kindIcon, kindLabel, addr, latlng:{lat,lng}}]
+    targetIdx: 1,
+    map: null,
+    overlays: [],
+    lines: [],
+    placeSvc: null,
+    rv: null,
+    rvClient: null,
+    rvPoint: null,
+    meOverlay: null,
+    meLabelOverlay: null,
+    meRotEl: null,
+    searchToken: 0,
+    busy: false
+  };
+
+  /* ---------------------------------------------------------------- 유틸 */
+  function $(id) { return document.getElementById(id); }
+  function on(el, ev, fn) { if (el) el.addEventListener(ev, fn); }
+  function ll(p) { return { lat: Number(p.getLat ? p.getLat() : p.lat), lng: Number(p.getLng ? p.getLng() : p.lng) }; }
+  function KL(p) { return new kakao.maps.LatLng(p.lat, p.lng); }
+  function round10(m) { return Math.round(m / 10) * 10; }
+  function fmtDist(m) {
+    if (!isFinite(m)) return '';
+    if (m < 950) return Math.max(10, round10(m)) + 'm';
+    return (m / 1000).toFixed(m < 9500 ? 1 : 0) + 'km';
+  }
+  function fmtMin(m) {
+    var walk = m * ROAD_FACTOR;
+    var min = Math.round(walk / WALK_M_PER_MIN);
+    return Math.max(1, min) + '분';
+  }
+  function hav(a, b) {
+    var R = 6371000;
+    var dLat = (b.lat - a.lat) * Math.PI / 180;
+    var dLng = (b.lng - a.lng) * Math.PI / 180;
+    var la1 = a.lat * Math.PI / 180, la2 = b.lat * Math.PI / 180;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function bearing(a, b) {
+    var la1 = a.lat * Math.PI / 180, la2 = b.lat * Math.PI / 180;
+    var dLng = (b.lng - a.lng) * Math.PI / 180;
+    var y = Math.sin(dLng) * Math.cos(la2);
+    var x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dLng);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+  function dirName(deg) {
+    var names = ['북쪽', '북동쪽', '동쪽', '남동쪽', '남쪽', '남서쪽', '서쪽', '북서쪽'];
+    return names[Math.round(deg / 45) % 8];
+  }
+  function lerp(a, b, t) {
+    return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
+  }
+
+  /* ---------------------------------------------------------------- 화면 */
+  var screenOrder = ['home', 'route', 'roadview'];
+  function show(name) {
+    screenOrder.forEach(function (n) {
+      var el = $('screen-' + n);
+      if (el) el.classList.toggle('hidden', n !== name);
+    });
+    window.scrollTo(0, 0);
+  }
+
+  function notice(elId, text, opts) {
+    var el = $(elId);
+    if (!el) return;
+    el.textContent = '';
+    if (!text) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.classList.toggle('error', !!(opts && opts.error));
+    var span = document.createElement('div');
+    span.textContent = text;
+    el.appendChild(span);
+    var acts = (opts && opts.actions) || (opts && opts.action ? [opts.action] : []);
+    acts.forEach(function (a) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'big-btn ' + (a.primary ? 'primary' : 'ghost');
+      b.style.marginTop = '10px';
+      b.style.minHeight = '54px';
+      b.style.fontSize = '18px';
+      b.textContent = a.label;
+      b.addEventListener('click', a.fn);
+      el.appendChild(b);
+    });
+  }
+
+  /* ---------------------------------------------------------------- GPS */
+  function requestGps() {
+    return new Promise(function (resolve, reject) {
+      if (!navigator.geolocation) { reject(new Error('no-geolocation')); return; }
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      }, function (err) { reject(err); }, {
+        enableHighAccuracy: true, timeout: 12000, maximumAge: 60000
+      });
+    });
+  }
+
+  function startWatch() {
+    if (!navigator.geolocation || S.watchId) return;
+    S.watchId = navigator.geolocation.watchPosition(function (pos) {
+      S.myLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      S.gpsState = 'ok';
+      paintOriginChip();
+      if (S.meOverlay) { try { S.meOverlay.setPosition(KL(S.myLoc)); } catch (e) { } }
+      if (S.meLabelOverlay) { try { S.meLabelOverlay.setPosition(KL(S.myLoc)); } catch (e) { } }
+      if (!$('screen-route').classList.contains('hidden')) {
+        if (S.points.length && S.points[0].role === 'start' && S.points[0].name === '내 위치') {
+          S.points[0].latlng = S.myLoc;
+        }
+        updateGuidance();
+      }
+    }, function () { /* 조용히 무시: 이미 위치를 못 받은 상태 */ }, {
+      enableHighAccuracy: true, maximumAge: 15000, timeout: 20000
+    });
+  }
+
+  function gpsErrorLines(err) {
+    var code = err && (err.code || S.gpsCode);
+    if (err && err.message === 'no-geolocation') {
+      return ['이 브라우저에서는 위치 기능을 쓸 수 없어요. 아래에서 출발하는 곳을 직접 골라 주세요.'];
+    }
+    if (code === 1) {
+      return [
+        '브라우저의 위치 사용이 꺼져 있어요.',
+        '· 아이폰: 설정 > 개인정보 보호 및 보안 > 위치 서비스 > Safari(또는 Chrome) > “앱을 사용하는 동안”',
+        '· 안드로이드: 설정 > 애플리케이션 > 인터넷(Chrome) > 권한 > 위치 > 허용',
+        '고친 뒤 아래 [다시 내 위치 찾기]를 눌러 주세요.'
+      ];
+    }
+    if (code === 2) {
+      return ['위치를 잡지 못했어요. 하늘이 보이는 곳이나 창가에서 [다시 내 위치 찾기]를 눌러 주세요.'];
+    }
+    if (code === 3) {
+      return ['위치 확인이 오래 걸려요. 잠시 뒤 [다시 내 위치 찾기]를 눌러 주세요.'];
+    }
+    return ['내 위치를 찾지 못했어요. [다시 내 위치 찾기]를 누르거나, 출발하는 곳을 직접 골라 주세요.'];
+  }
+
+  function renderGpsCard() {
+    var card = $('gps-card');
+    var txt = $('gps-card-text');
+    if (!card || !txt) return;
+    if (S.gpsState === 'ok') { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    txt.textContent = '';
+    if (S.gpsState === 'fail') {
+      var head = document.createElement('div');
+      head.textContent = '📍 위치를 쓰려면 허용이 필요해요';
+      head.style.cssText = 'font-weight:900;font-size:20px;margin-bottom:6px;color:#7a1712';
+      txt.appendChild(head);
+      gpsErrorLines(null).forEach(function (line) {
+        var d = document.createElement('div');
+        d.textContent = line;
+        d.style.marginTop = '3px';
+        txt.appendChild(d);
+      });
+      $('btn-gps-allow').textContent = '📍 다시 내 위치 찾기';
+    } else {
+      var a = document.createElement('div');
+      a.textContent = '지금 서 있는 곳에서 출발하는 길을 알려 드려요.';
+      var b = document.createElement('div');
+      b.style.marginTop = '3px';
+      b.textContent = '화면에 위치를 물으면 [허용]을 눌러 주세요. 허용하지 않아도 출발하는 곳을 직접 골라 길을 볼 수 있어요.';
+      txt.appendChild(a); txt.appendChild(b);
+      $('btn-gps-allow').textContent = '📍 내 위치 쓰기 (허용)';
+    }
+  }
+
+  function gpsOk(p) {
+    S.myLoc = p;
+    S.gpsState = 'ok';
+    S.gpsCode = 0;
+    paintOriginChip();
+    renderGpsCard();
+    notice('home-notice', '');
+    startWatch();
+  }
+
+  function gpsFail(err) {
+    S.gpsState = 'fail';
+    S.gpsCode = (err && err.code) || 0;
+    paintOriginChip();
+    renderGpsCard();
+  }
+
+  function retryGps() {
+    S.gpsState = 'idle';
+    paintOriginChip();
+    notice('home-notice', '내 위치를 확인하고 있어요…');
+    requestGps().then(gpsOk).catch(gpsFail);
+  }
+
+  function openOriginPanel() {
+    var panel = $('origin-panel');
+    panel.classList.remove('hidden');
+    $('q-origin').focus();
+  }
+
+  function initGps() {
+    paintOriginChip();
+    renderGpsCard();
+    if (!navigator.geolocation) { gpsFail({ message: 'no-geolocation' }); return; }
+
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(function (st) {
+        if (st.state === 'granted') {
+          requestGps().then(gpsOk).catch(gpsFail);
+        } else if (st.state === 'denied') {
+          gpsFail({ code: 1 });
+        } else {
+          // 아직 물어본 적이 없음 → 아래 큰 버튼을 누를 때 물어봐요 (아이폰도 같은 방식으로 동작)
+          renderGpsCard();
+          st.onchange = function () {
+            if (st.state === 'granted' && !S.myLoc) retryGps();
+            else if (st.state === 'denied') gpsFail({ code: 1 });
+          };
+        }
+      }).catch(function () {
+        requestGps().then(gpsOk).catch(gpsFail);
+      });
+    } else {
+      requestGps().then(gpsOk).catch(gpsFail);
+    }
+  }
+
+  function currentOrigin() {
+    if (S.originPlace) {
+      return { name: S.originPlace.name || '출발지', addr: S.originPlace.addr, latlng: { lat: S.originPlace.lat, lng: S.originPlace.lng }, kind: 'place' };
+    }
+    if (S.myLoc) {
+      return { name: '내 위치', addr: '지금 서 있는 곳', latlng: S.myLoc, kind: 'gps' };
+    }
+    return null;
+  }
+
+  function paintOriginChip() {
+    var t = $('origin-text');
+    if (!t) return;
+    if (S.originPlace) t.textContent = '🏠 ' + (S.originPlace.name || '출발지');
+    else if (S.myLoc) t.textContent = '📍 내 위치';
+    else if (S.gpsState === 'fail') t.textContent = '❔ 위치를 못 찾음';
+    else t.textContent = '📍 내 위치 (확인 중…)';
+  }
+
+  /* ---------------------------------------------------------------- 장소 서비스 */
+  function svc() {
+    if (!S.placeSvc) S.placeSvc = new kakao.maps.services.Places();
+    return S.placeSvc;
+  }
+
+  function keywordSearch(q, cb) {
+    var token = ++S.searchToken;
+    var done = false;
+    var timer = setTimeout(function () {
+      if (!done && token === S.searchToken) { done = true; cb([], 'timeout'); }
+    }, 12000);
+    new kakao.maps.services.Places().keywordSearch(q, function (data, status) {
+      if (done || token !== S.searchToken) return;
+      done = true;
+      clearTimeout(timer);
+      cb(status === kakao.maps.services.Status.OK ? data : [], status);
+    }, { size: 10 });
+  }
+
+  function categorySearch(code, center, radius) {
+    return new Promise(function (resolve) {
+      new kakao.maps.services.Places().categorySearch(code, function (data, status) {
+        resolve(status === kakao.maps.services.Status.OK && data ? data : []);
+      }, { location: new kakao.maps.LatLng(center.lat, center.lng), radius: radius, size: 15, sort: 'distance' });
+    });
+  }
+
+  function placeToDest(p, label) {
+    return {
+      name: label || p.place_name,
+      placeName: p.place_name,
+      addr: p.road_address_name || p.address_name || '',
+      lat: Number(p.y),
+      lng: Number(p.x)
+    };
+  }
+
+  /* ---------------------------------------------------------------- 장소 카드 */
+  function placeCard(p, opts) {
+    var d = placeToDest(p);
+    var card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'place-card';
+
+    var badge = document.createElement('div');
+    badge.className = 'pc-badge';
+    badge.textContent = (opts && opts.icon) || '📍';
+    card.appendChild(badge);
+
+    var body = document.createElement('div');
+    body.className = 'pc-body';
+    var nm = document.createElement('div');
+    nm.className = 'pc-name';
+    nm.textContent = d.placeName;
+    var meta = document.createElement('div');
+    meta.className = 'pc-meta';
+    var bits = [];
+    if (d.addr) bits.push(d.addr);
+    var from = currentOrigin();
+    if (from) bits.push('여기서 ' + fmtDist(hav(from.latlng, d) * ROAD_FACTOR));
+    meta.textContent = bits.join(' · ');
+    body.appendChild(nm);
+    body.appendChild(meta);
+    card.appendChild(body);
+
+    var go = document.createElement('span');
+    go.className = 'pc-go';
+    go.textContent = (opts && opts.goLabel) || '가기';
+    card.appendChild(go);
+
+    card.addEventListener('click', function () {
+      if (opts && opts.onPick) opts.onPick(d, p);
+      else goTo(d);
+    });
+    return card;
+  }
+
+  function emptyLine(text) {
+    var p = document.createElement('p');
+    p.style.cssText = 'margin:12px 2px;color:#6b7684;font-size:17px;font-weight:600;';
+    p.textContent = text;
+    return p;
+  }
+
+  /* ---------------------------------------------------------------- 첫 화면 */
+  function renderHomeResults(list, status) {
+    var wrap = $('home-results-wrap');
+    var box = $('home-results');
+    box.textContent = '';
+    if (!list.length) {
+      wrap.classList.remove('hidden');
+      box.appendChild(emptyLine(status === 'timeout'
+        ? '검색이 오래 걸려요. 잠시 뒤에 다시 눌러 주세요.'
+        : '찾는 곳이 없어요. 다른 이름으로 적어 보세요. (예: 구산역, 서울병원)'));
+      return;
+    }
+    wrap.classList.remove('hidden');
+    list.forEach(function (p) { box.appendChild(placeCard(p, { icon: '📌', goLabel: '여기로' })); });
+  }
+
+  function doHomeSearch() {
+    var q = $('q').value.trim();
+    if (!q) { notice('home-notice', '가고 싶은 곳 이름을 먼저 적어 주세요.'); $('q').focus(); return; }
+    notice('home-notice', '');
+    $('home-results-wrap').classList.remove('hidden');
+    $('home-results').textContent = '';
+    $('home-results').appendChild(emptyLine('찾는 중…'));
+    keywordSearch(q, renderHomeResults);
+  }
+
+  function doOriginSearch() {
+    var q = $('q-origin').value.trim();
+    var box = $('origin-results');
+    if (!q) return;
+    box.textContent = '';
+    box.appendChild(emptyLine('찾는 중…'));
+    keywordSearch(q, function (list) {
+      box.textContent = '';
+      if (!list.length) { box.appendChild(emptyLine('찾는 곳이 없어요. 다른 이름으로 적어 보세요.')); return; }
+      list.forEach(function (p) {
+        box.appendChild(placeCard(p, {
+          icon: '🏁', goLabel: '출발',
+          onPick: function (d) {
+            S.originPlace = { name: d.placeName, addr: d.addr, lat: d.lat, lng: d.lng };
+            paintOriginChip();
+            notice('home-notice', '');
+            $('origin-panel').classList.add('hidden');
+            $('origin-results').textContent = '';
+            $('q-origin').value = '';
+            toastOrigin();
+          }
+        }));
+      });
+    });
+  }
+
+  function toastOrigin() {
+    notice('home-notice', '출발하는 곳을 “' + (S.originPlace ? S.originPlace.name : '') + '”(으)로 정했어요. 이제 갈 곳을 골라 주세요.');
+  }
+
+  function doFavSearch() {
+    var q = $('fav-q').value.trim();
+    var name = $('fav-name').value.trim();
+    var box = $('fav-results');
+    if (!q) { return; }
+    box.textContent = '';
+    box.appendChild(emptyLine('찾는 중…'));
+    keywordSearch(q, function (list) {
+      box.textContent = '';
+      if (!list.length) { box.appendChild(emptyLine('찾는 곳이 없어요. 다른 이름으로 적어 보세요.')); return; }
+      list.forEach(function (p) {
+        box.appendChild(placeCard(p, {
+          icon: '⭐', goLabel: '저장',
+          onPick: function (d) {
+            saveFav(name || d.placeName, d);
+            closeFavPanel();
+          }
+        }));
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------------- 자주 가는 곳 */
+  function loadFavs() {
+    try {
+      var raw = localStorage.getItem(FAV_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function persistFavs(arr) {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(arr)); } catch (e) { /* 저장 못 해도 동작 */ }
+  }
+  function saveFav(name, d) {
+    var arr = loadFavs();
+    arr.unshift({ name: name, placeName: d.placeName, addr: d.addr, lat: d.lat, lng: d.lng, ts: Date.now() });
+    persistFavs(arr.slice(0, 20));
+    renderFavs();
+  }
+  function removeFav(idx) {
+    var arr = loadFavs();
+    var item = arr[idx];
+    if (!item) return;
+    if (!window.confirm('“' + item.name + '”을(를) 자주 가는 곳에서 지울까요?')) return;
+    arr.splice(idx, 1);
+    persistFavs(arr);
+    renderFavs();
+  }
+  function renderFavs() {
+    var box = $('fav-list');
+    var arr = loadFavs();
+    box.textContent = '';
+    if (!arr.length) {
+      box.appendChild(emptyLine('아직 없어요. [자주 가는 곳 추가]를 눌러 “집”, “병원”처럼 저장해 두면 다음부터 한 번에 갈 수 있어요.'));
+      return;
+    }
+    arr.forEach(function (f, i) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:10px;align-items:stretch;';
+      var dest = { name: f.name, placeName: f.placeName || f.name, addr: f.addr || '', lat: f.lat, lng: f.lng };
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'place-card';
+      card.style.flex = '1';
+      var badge = document.createElement('div');
+      badge.className = 'pc-badge';
+      badge.textContent = '⭐';
+      var body = document.createElement('div');
+      body.className = 'pc-body';
+      var nm = document.createElement('div');
+      nm.className = 'pc-name';
+      nm.textContent = f.name;
+      var meta = document.createElement('div');
+      meta.className = 'pc-meta';
+      var bits = [];
+      if (f.placeName && f.placeName !== f.name) bits.push(f.placeName);
+      if (f.addr) bits.push(f.addr);
+      var from = currentOrigin();
+      if (from) bits.push('여기서 ' + fmtDist(hav(from.latlng, dest) * ROAD_FACTOR));
+      meta.textContent = bits.join(' · ');
+      body.appendChild(nm); body.appendChild(meta);
+      var go = document.createElement('span');
+      go.className = 'pc-go';
+      go.textContent = '여기로';
+      card.appendChild(badge); card.appendChild(body); card.appendChild(go);
+      card.addEventListener('click', function () { goTo(dest); });
+
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'fav-del';
+      del.setAttribute('aria-label', f.name + ' 지우기');
+      del.textContent = '✕';
+      del.addEventListener('click', function (e) { e.stopPropagation(); removeFav(i); });
+
+      row.appendChild(card); row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+
+  function openFavPanel() {
+    $('fav-panel').classList.remove('hidden');
+    $('fav-results').textContent = '';
+    $('fav-name').value = '';
+    $('fav-q').value = '';
+    $('fav-name').focus();
+  }
+  function closeFavPanel() {
+    $('fav-panel').classList.add('hidden');
+    $('fav-results').textContent = '';
+  }
+
+  /* ---------------------------------------------------------------- 약도 만들기 */
+  async function goTo(dest) {
+    if (S.busy) return;
+    S.busy = true;
+    S.dest = dest;
+    var origin = currentOrigin();
+    show('route');
+    $('dest-name').textContent = dest.name;
+    notice('route-notice', '');
+    $('steps').textContent = '';
+    $('steps').appendChild(emptyLine('가는 길을 그리고 있어요…'));
+    $('guidance-main').textContent = '길을 찾는 중…';
+    $('guidance-sub').textContent = '';
+    $('guidance-arrow').style.transform = '';
+
+    try {
+      if (!origin) {
+        // 위치를 아직 못 받았으면 한 번 더 시도
+        try {
+          S.myLoc = await requestGps();
+          S.gpsState = 'ok';
+          paintOriginChip();
+          startWatch();
+        } catch (e) { /* 아래에서 안내 */ }
+        origin = currentOrigin();
+      }
+      if (!origin) {
+        show('home');
+        $('origin-panel').classList.remove('hidden');
+        notice('home-notice', '출발하는 곳을 먼저 정해 주세요. 아래에서 출발지를 찾아 눌러 주세요.', { error: true });
+        $('q-origin').focus();
+        return;
+      }
+
+      var pts = await buildPoints(origin, dest);
+      S.points = pts;
+      S.targetIdx = 1;
+      renderSteps();
+      drawMap();
+      updateGuidance(true);
+      updateKakaoLink(origin, dest);
+
+      var total = pts[pts.length - 1].legFromPrev || 0;
+      if (origin.kind === 'gps') startWatch();
+    } catch (err) {
+      notice('route-notice', '길을 만드는 중에 문제가 생겼어요. 잠시 뒤 다시 해 보세요.', { error: true });
+      $('steps').textContent = '';
+    } finally {
+      S.busy = false;
+    }
+  }
+
+  async function buildPoints(origin, dest) {
+    var A = origin.latlng, B = { lat: dest.lat, lng: dest.lng };
+    var total = hav(A, B);
+    var wantStops = total < 320 ? 0 : total < 900 ? 1 : total < 3000 ? 2 : 3;
+    var stops = [];
+
+    if (wantStops > 0 && kakao.maps.services) {
+      var samples = wantStops >= 3 ? [0.18, 0.38, 0.58, 0.78] : wantStops === 2 ? [0.3, 0.65] : [0.5];
+      var radius = Math.max(400, Math.min(1500, Math.round(total * 0.22)));
+      var cands = [];
+      var seen = {};
+      for (var i = 0; i < samples.length; i++) {
+        var c = lerp(A, B, samples[i]);
+        for (var k = 0; k < CATS.length; k++) {
+          var list = await categorySearch(CATS[k].code, c, radius);
+          for (var j = 0; j < list.length; j++) {
+            var p = list[j];
+            if (seen[p.id]) continue;
+            seen[p.id] = 1;
+            var pt = { lat: Number(p.y), lng: Number(p.x) };
+            var ab = Math.max(1, total);
+            var t = (((pt.lat - A.lat) * (B.lat - A.lat) + (pt.lng - A.lng) * (B.lng - A.lng)) / (ab * ab));
+            // 위도 보정: 미터 기준으로 계산
+            var mPerLat = 111320, mPerLng = 111320 * Math.cos(A.lat * Math.PI / 180);
+            var vx = (B.lng - A.lng) * mPerLng, vy = (B.lat - A.lat) * mPerLat;
+            var px = (pt.lng - A.lng) * mPerLng, py = (pt.lat - A.lat) * mPerLat;
+            var len2 = vx * vx + vy * vy;
+            t = len2 > 0 ? (px * vx + py * vy) / len2 : 0;
+            var projx = vx * t, projy = vy * t;
+            var perp = Math.sqrt(Math.pow(px - projx, 2) + Math.pow(py - projy, 2));
+            var maxPerp = Math.min(500, Math.max(220, total * 0.18));
+            if (t < 0.12 || t > 0.9 || perp > maxPerp) continue;
+            var cat = CATS[k];
+            cands.push({
+              t: t, perp: perp,
+              score: perp + cat.prio,
+              cat: cat,
+              name: p.place_name,
+              addr: p.road_address_name || p.address_name || '',
+              latlng: pt
+            });
+          }
+        }
+      }
+
+      // 진행 구간을 나눠 구간마다 가장 좋은 랜드마크 하나
+      var bands = Math.min(wantStops, cands.length);
+      var lo = 0.12, hi = 0.9, used = {};
+      for (var b = 0; b < bands; b++) {
+        var bl = lo + (hi - lo) * (b / bands);
+        var bh = lo + (hi - lo) * ((b + 1) / bands);
+        var best = null;
+        for (var m = 0; m < cands.length; m++) {
+          var cd = cands[m];
+          if (cd.t < bl || cd.t >= bh || used[cd.name + cd.t]) continue;
+          if (!best || cd.score < best.score) best = cd;
+        }
+        if (best) { used[best.name + best.t] = 1; stops.push(best); }
+      }
+      stops.sort(function (x, y) { return x.t - y.t; });
+
+      // 너무 가까운 랜드마크는 하나로
+      var kept = [];
+      for (var n = 0; n < stops.length; n++) {
+        if (!kept.length || hav(kept[kept.length - 1].latlng, stops[n].latlng) > 120) kept.push(stops[n]);
+      }
+      stops = kept.slice(0, 3);
+    }
+
+    var pts = [];
+    pts.push({ role: 'start', name: origin.name, kindIcon: '🏁', kindLabel: '여기서 출발해요', addr: origin.addr || '', latlng: A, legFromPrev: 0 });
+    stops.forEach(function (s, idx) {
+      pts.push({
+        role: 'stop', name: s.name, kindIcon: s.cat.icon, kindLabel: s.cat.label + ' · 큰 길잡이 ' + (idx + 1),
+        addr: s.addr, latlng: s.latlng, legFromPrev: 0
+      });
+    });
+    pts.push({ role: 'end', name: dest.name, kindIcon: '🏠', kindLabel: dest.placeName && dest.placeName !== dest.name ? dest.placeName : '도착하는 곳', addr: dest.addr || '', latlng: B, legFromPrev: 0 });
+
+    for (var q = 1; q < pts.length; q++) {
+      pts[q].legFromPrev = hav(pts[q - 1].latlng, pts[q].latlng) * ROAD_FACTOR;
+    }
+    return pts;
+  }
+
+  /* ---------------------------------------------------------------- 걸음 목록 */
+  function renderSteps() {
+    var box = $('steps');
+    box.textContent = '';
+    var pts = S.points;
+    if (!pts.length) return;
+
+    pts.forEach(function (p, i) {
+      var step = document.createElement('div');
+      step.className = 'step';
+
+      var rail = document.createElement('div');
+      rail.className = 'step-rail';
+      var dot = document.createElement('div');
+      dot.className = 'step-dot ' + (p.role === 'start' ? 'start' : p.role === 'end' ? 'end' : '');
+      dot.textContent = p.role === 'start' ? '출' : p.role === 'end' ? '도' : String(i);
+      dot.setAttribute('data-step-dot', String(i));
+      rail.appendChild(dot);
+      if (i < pts.length - 1) {
+        var line = document.createElement('div');
+        line.className = 'rail-line';
+        rail.appendChild(line);
+      }
+      step.appendChild(rail);
+
+      var card = document.createElement('div');
+      card.className = 'step-card';
+
+      var top = document.createElement('div');
+      top.className = 'step-top';
+      var nm = document.createElement('div');
+      nm.className = 'step-name';
+      nm.textContent = p.name;
+      var dist = document.createElement('div');
+      dist.className = 'step-dist';
+      dist.textContent = i === 0 ? '출발' : p.legFromPrev < 30 ? '바로 앞' : fmtDist(p.legFromPrev) + ' · ' + fmtMin(p.legFromPrev);
+      top.appendChild(nm); top.appendChild(dist);
+
+      var kind = document.createElement('div');
+      kind.className = 'step-kind';
+      kind.textContent = p.kindIcon + ' ' + p.kindLabel;
+
+      card.appendChild(top);
+      card.appendChild(kind);
+      if (p.addr) {
+        var addr = document.createElement('div');
+        addr.className = 'step-addr';
+        addr.textContent = p.addr;
+        card.appendChild(addr);
+      }
+
+      var cam = document.createElement('button');
+      cam.type = 'button';
+      cam.className = 'cam-btn';
+      cam.textContent = '📷 여기 모습 보기';
+      cam.setAttribute('aria-label', p.name + ' 실제 모습 보기');
+      cam.addEventListener('click', function () { openRoadview(p); });
+      card.appendChild(cam);
+
+      step.appendChild(card);
+      box.appendChild(step);
+    });
+  }
+
+  /* ---------------------------------------------------------------- 지도 */
+  function ensureMap() {
+    var el = $('map');
+    if (!S.map) {
+      S.map = new kakao.maps.Map(el, {
+        center: KL(S.dest ? { lat: S.dest.lat, lng: S.dest.lng } : { lat: 37.5665, lng: 126.9780 }),
+        level: 5
+      });
+      S.map.setZoomable(true);
+      S.map.setDraggable(true);
+    } else {
+      S.map.relayout();
+    }
+    return S.map;
+  }
+
+  function clearMapShapes() {
+    S.overlays.forEach(function (o) { o.setMap(null); });
+    S.lines.forEach(function (l) { l.setMap(null); });
+    S.overlays = [];
+    S.lines = [];
+    S.meOverlay = null;
+    S.meLabelOverlay = null;
+    S.meRotEl = null;
+  }
+
+  /* 내 위치 + 바라보는 방향 부채꼴 */
+  function makeMeOverlay(latlng) {
+    var wrap = document.createElement('div');
+    wrap.className = 'me-wrap';
+    var rot = document.createElement('div');
+    rot.className = 'me-rot';
+    rot.style.transform = 'rotate(' + Math.round(S.heading || 0) + 'deg)';
+    var cone = document.createElement('div');
+    cone.className = 'me-cone';
+    if (!(S.compassOn && typeof S.heading === 'number')) rot.style.visibility = 'hidden';
+    rot.appendChild(cone);
+    var dot = document.createElement('div');
+    dot.className = 'me-dot';
+    wrap.appendChild(rot);
+    wrap.appendChild(dot);
+    S.meRotEl = rot;
+    return new kakao.maps.CustomOverlay({
+      position: KL(latlng), content: wrap, xAnchor: 0.5, yAnchor: 0.5, zIndex: 5
+    });
+  }
+
+  function overlayLabel(text, cls, latlng, idx) {
+    var d = document.createElement('div');
+    d.className = 'mk ' + cls;
+    d.textContent = text;
+    if (idx !== undefined) d.setAttribute('data-mk', String(idx));
+    return new kakao.maps.CustomOverlay({
+      position: KL(latlng), content: d, xAnchor: 0.5, yAnchor: 0.5, zIndex: 4
+    });
+  }
+
+  function drawMap() {
+    if (!S.map && !document.getElementById('map')) return;
+    var map = ensureMap();
+    clearMapShapes();
+    var path = S.points.map(function (p) { return KL(p.latlng); });
+    if (path.length < 2) return;
+
+    var casing = new kakao.maps.Polyline({
+      path: path, strokeWeight: 16, strokeColor: '#ffffff', strokeOpacity: 0.95, strokeStyle: 'solid'
+    });
+    var main = new kakao.maps.Polyline({
+      path: path, strokeWeight: 9, strokeColor: '#0b57d0', strokeOpacity: 0.95, strokeStyle: 'solid'
+    });
+    casing.setMap(map);
+    main.setMap(map);
+    S.lines.push(casing, main);
+
+    S.points.forEach(function (p, i) {
+      var isMe = i === 0 && p.role === 'start' && p.name === '내 위치' && S.myLoc;
+      if (isMe && S.myLoc) {
+        S.meOverlay = makeMeOverlay(S.myLoc);
+        S.meOverlay.setMap(map);
+        S.overlays.push(S.meOverlay);
+
+        var lab = document.createElement('div');
+        lab.className = 'mk below';
+        lab.textContent = '내 위치';
+        S.meLabelOverlay = new kakao.maps.CustomOverlay({
+          position: KL(S.myLoc), content: lab, xAnchor: 0.5, yAnchor: 0, zIndex: 3
+        });
+        S.meLabelOverlay.setMap(map);
+        S.overlays.push(S.meLabelOverlay);
+        return;
+      }
+      var text = p.role === 'start' ? '출발' : p.role === 'end' ? '도착' : String(i);
+      var cls = p.role === 'start' ? 'start' : p.role === 'end' ? 'end' : 'stop';
+      var ov = overlayLabel(text, cls, p.latlng, i);
+      ov.setMap(map);
+      S.overlays.push(ov);
+    });
+
+    var bounds = new kakao.maps.LatLngBounds();
+    S.points.forEach(function (p) { bounds.extend(KL(p.latlng)); });
+    map.setBounds(bounds, 70, 70, 90, 70);
+  }
+
+  /* ---------------------------------------------------------------- 안내 문장 */
+  function relName(rel) {
+    rel = ((rel % 360) + 360) % 360;
+    if (rel < 22 || rel >= 338) return '바로 앞';
+    if (rel < 70) return '오른쪽 앞';
+    if (rel < 115) return '오른쪽';
+    if (rel < 165) return '오른쪽 뒤';
+    if (rel < 200) return '뒤쪽';
+    if (rel < 245) return '왼쪽 뒤';
+    if (rel < 295) return '왼쪽';
+    return '왼쪽 앞';
+  }
+
+  function updateGuidance(force) {
+    if (!S.points.length) return;
+    var idx = Math.min(S.targetIdx, S.points.length - 1);
+    var target = S.points[idx];
+    var me = S.points[0].latlng;
+
+    if (S.points[0].role === 'start' && S.points[0].name === '내 위치' && S.myLoc) {
+      me = S.myLoc;
+      S.points[0].latlng = S.myLoc;
+    }
+
+    var d = hav(me, target.latlng) * ROAD_FACTOR;
+    var next = S.points[idx + 1];
+
+    // 가까워지면 다음 안내로 넘어감
+    if (S.points[0].role === 'start' && S.points[0].name === '내 위치') {
+      if (d < 80 && idx < S.points.length - 1) {
+        S.targetIdx = idx + 1;
+        return updateGuidance(true);
+      }
+    }
+
+    var mainEl = $('guidance-main');
+    var subEl = $('guidance-sub');
+    var arrowEl = $('guidance-arrow');
+
+    var brg = bearing(me, target.latlng);
+    var headingOn = S.compassOn && typeof S.heading === 'number';
+    var dirTxt = headingOn ? relName(brg - S.heading) : dirName(brg) + ' 쪽';
+
+    if (target.role === 'end' && d < 60) {
+      mainEl.textContent = '도착했어요!';
+      subEl.textContent = target.name;
+    } else {
+      mainEl.textContent = target.name + '까지 ' + fmtDist(d);
+      var sub = '약 ' + fmtMin(d) + ' · ' + dirTxt;
+      if (next) sub += ' · 지나면 ' + next.name;
+      subEl.textContent = sub;
+    }
+
+    var deg = brg - (headingOn ? S.heading : 0);
+    arrowEl.style.transform = 'rotate(' + Math.round(deg) + 'deg)';
+
+    // 목록에서 지금 안내 중인 곳 강조
+    Array.prototype.forEach.call(document.querySelectorAll('[data-step-dot]'), function (el) {
+      var i = Number(el.getAttribute('data-step-dot'));
+      el.style.boxShadow = i === S.targetIdx ? '0 0 0 5px #ffd54f' : '';
+    });
+  }
+
+  function updateKakaoLink(origin, dest) {
+    var a = $('btn-kakaomap');
+    var to = '/to/' + encodeURIComponent(dest.placeName || dest.name) + ',' + dest.lat + ',' + dest.lng;
+    var from = '';
+    if (origin.kind === 'place') {
+      from = '/from/' + encodeURIComponent(origin.name) + ',' + origin.latlng.lat + ',' + origin.latlng.lng;
+    }
+    a.href = 'https://map.kakao.com/link' + from + to;
+  }
+
+  /* ---------------------------------------------------------------- 로드뷰 */
+  function openRoadview(p) {
+    var pos = p && p.latlng ? p.latlng : (S.myLoc || (S.points[0] && S.points[0].latlng));
+    if (!pos) {
+      notice('route-notice', '로드뷰로 볼 위치를 아직 몰라요.', { error: true });
+      return;
+    }
+    S.rvPoint = pos;
+    $('rv-title').textContent = p ? p.name : '지금 이 자리';
+    show('roadview');
+    rvMessage('실제 사진을 불러오는 중…');
+
+    requestAnimationFrame(function () {
+      setTimeout(function () {
+        try {
+          var cont = $('roadview');
+          if (!S.rv) {
+            S.rv = new kakao.maps.Roadview(cont);
+            S.rvClient = new kakao.maps.RoadviewClient();
+          } else {
+            S.rv.relayout();
+          }
+          loadNearestPano(pos, 80, function (id) {
+            if (id) return;
+            loadNearestPano(pos, 200, function (id2) {
+              if (!id2) rvMessage('이 근처에는 로드뷰 사진이 아직 없어요.\n약도로 돌아가서 큰 길이나 건물을 눌러 보세요.');
+            });
+          });
+        } catch (e) {
+          rvMessage('로드뷰를 열 수 없어요. 잠시 뒤 다시 해 보세요.');
+        }
+      }, 60);
+    });
+  }
+
+  function loadNearestPano(pos, radius, cb) {
+    S.rvClient.getNearestPanoId(KL(pos), radius, function (panoId) {
+      if (panoId) {
+        try {
+          S.rv.setPanoId(panoId, KL(pos));
+          S.rv.relayout();
+          rvMessage('');
+        } catch (e) {
+          rvMessage('사진을 띄우지 못했어요.');
+        }
+      }
+      cb(panoId || null);
+    });
+  }
+
+  function rvMessage(text) {
+    var el = $('rv-msg');
+    if (!text) { el.classList.add('hidden'); return; }
+    el.textContent = text;
+    el.classList.remove('hidden');
+  }
+
+  function openRoadviewHere() {
+    var idx = Math.min(S.targetIdx, S.points.length - 1);
+    var p = S.points[idx] || S.points[0] || null;
+    if (S.points[0] && S.points[0].name === '내 위치' && S.myLoc) {
+      p = { name: '지금 이 자리', latlng: S.myLoc };
+    }
+    openRoadview(p);
+  }
+
+  /* ---------------------------------------------------------------- 이벤트 */
+  function bind() {
+    on($('btn-search'), 'click', doHomeSearch);
+    on($('q'), 'keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doHomeSearch(); } });
+
+    on($('btn-origin'), 'click', function () {
+      var panel = $('origin-panel');
+      panel.classList.toggle('hidden');
+      if (!panel.classList.contains('hidden')) $('q-origin').focus();
+    });
+    on($('btn-origin-search'), 'click', doOriginSearch);
+    on($('q-origin'), 'keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doOriginSearch(); } });
+    on($('btn-origin-gps'), 'click', function () {
+      S.originPlace = null;
+      paintOriginChip();
+      notice('home-notice', '');
+      $('origin-panel').classList.add('hidden');
+      $('origin-results').textContent = '';
+      if (!S.myLoc) {
+        notice('home-notice', '내 위치를 다시 확인하고 있어요…');
+        requestGps().then(gpsOk).catch(gpsFail);
+      } else {
+        startWatch();
+      }
+    });
+
+    on($('btn-fav-add'), 'click', openFavPanel);
+    on($('btn-fav-cancel'), 'click', closeFavPanel);
+    on($('btn-fav-search'), 'click', doFavSearch);
+    on($('fav-q'), 'keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doFavSearch(); } });
+    on($('fav-name'), 'keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('fav-q').focus(); } });
+
+    on($('btn-compass'), 'click', enableCompass);
+    on($('btn-gps-allow'), 'click', retryGps);
+    on($('btn-gps-manual'), 'click', openOriginPanel);
+
+    on($('btn-home'), 'click', function () { show('home'); renderFavs(); });
+    on($('btn-roadview'), 'click', openRoadviewHere);
+    on($('btn-rv-back'), 'click', function () { show('route'); relayoutMapSoon(); });
+    on($('btn-rv-back2'), 'click', function () { show('route'); relayoutMapSoon(); });
+
+    if (window.DeviceOrientationEvent) {
+      // 나침반은 사용자가 [🧭 나침반 켜기]를 눌렀을 때만 켭니다 (권한 동의).
+      paintCompass();
+    }
+    window.addEventListener('resize', function () {
+      if (S.map) S.map.relayout();
+      if (S.rv) try { S.rv.relayout(); } catch (e) { }
+    });
+  }
+
+  function relayoutMapSoon() {
+    setTimeout(function () {
+      if (S.map) { S.map.relayout(); if (S.points.length) drawMap(); }
+    }, 80);
+  }
+
+  /* ---------------------------------------------------------------- 나침반 */
+  var headingRaf = 0;
+
+  function paintCompass() {
+    var b = $('btn-compass');
+    if (!b) return;
+    b.setAttribute('aria-pressed', S.compassOn ? 'true' : 'false');
+    b.textContent = S.compassOn ? '🧭 나침반 켜짐' : '🧭 나침반 켜기';
+  }
+
+  function compassSupported() { return typeof DeviceOrientationEvent !== 'undefined'; }
+
+  function enableCompass() {
+    if (S.compassOn) { disableCompass(); return; }
+    if (!compassSupported()) {
+      notice('route-notice', '이 브라우저에서는 나침반을 쓸 수 없어요. 약도와 로드뷰는 그대로 쓸 수 있어요.');
+      return;
+    }
+
+    var start = function () {
+      S.compassOn = true;
+      paintCompass();
+      notice('route-notice', '');
+      window.addEventListener('deviceorientationabsolute', onOrientation, true);
+      window.addEventListener('deviceorientation', onOrientation, true);
+      if (S.meRotEl) S.meRotEl.style.visibility = 'visible';
+      updateGuidance();
+      setTimeout(function () {
+        if (S.heading === null && S.compassOn) {
+          disableCompass();
+          notice('route-notice', '이 기기에서는 방향(나침반) 값을 받을 수 없어요. 실내에서는 잘 잡히지 않을 수 있어요. 지도와 약도는 그대로 쓰실 수 있어요.');
+        }
+      }, 3000);
+    };
+
+    // 아이폰(iOS 13+ Safari): 사용자가 버튼을 누를 때만 권한을 물어볼 수 있어요.
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(function (res) {
+        if (res === 'granted') start();
+        else notice('route-notice', '나침반 사용을 허용하지 않았어요. 괜찮아요 — 지도와 약도만으로도 길을 찾을 수 있어요. 허용하려면 [🧭 나침반 켜기]를 다시 눌러 주세요.');
+      }).catch(function () {
+        notice('route-notice', '나침반을 켜려면 [🧭 나침반 켜기] 버튼을 한 번 더 눌러 주세요.');
+      });
+    } else {
+      start();
+    }
+  }
+
+  function disableCompass() {
+    S.compassOn = false;
+    S.heading = null;
+    S.absHeading = false;
+    paintCompass();
+    window.removeEventListener('deviceorientationabsolute', onOrientation, true);
+    window.removeEventListener('deviceorientation', onOrientation, true);
+    if (S.meRotEl) S.meRotEl.style.visibility = 'hidden';
+    updateGuidance();
+  }
+
+  function onOrientation(e) {
+    var h = null;
+    if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading) && e.webkitCompassHeading >= 0) {
+      h = e.webkitCompassHeading;                      // 아이폰: 이미 북쪽 기준으로 보정된 값
+    } else if (typeof e.alpha === 'number' && !isNaN(e.alpha)) {
+      if (e.type === 'deviceorientationabsolute' || e.absolute === true) S.absHeading = true;
+      if (e.type === 'deviceorientation' && S.absHeading) return;   // 상대값이 끼어들지 않게
+      var turn = (screen.orientation && typeof screen.orientation.angle === 'number')
+        ? screen.orientation.angle : (typeof window.orientation === 'number' ? window.orientation : 0);
+      h = (360 - e.alpha + turn + 720) % 360;          // 안드로이드: 알파 → 나침반 방위
+    }
+    if (h === null) return;
+    S.heading = h;
+    if (S.meRotEl) S.meRotEl.style.transform = 'rotate(' + Math.round(h) + 'deg)';
+    if (!headingRaf) {
+      headingRaf = requestAnimationFrame(function () {
+        headingRaf = 0;
+        if (!$('screen-route').classList.contains('hidden')) updateGuidance();
+      });
+    }
+  }
+
+  /* ---------------------------------------------------------------- 시작 */
+  function boot() {
+    bind();
+    renderFavs();
+    paintOriginChip();
+
+    if (typeof kakao === 'undefined' || !kakao.maps) {
+      notice('home-notice', '지도 서비스를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.', { error: true });
+      return;
+    }
+    if (kakao.maps.load) {
+      kakao.maps.load(function () {
+        S.ready = true;
+        initGps();
+      });
+    } else {
+      S.ready = true;
+      initGps();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
