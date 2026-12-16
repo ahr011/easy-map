@@ -575,6 +575,7 @@
       S.targetIdx = 1;
       renderSteps();
       drawMap();
+      paintTotal();
       updateGuidance(true);
       updateKakaoLink(origin, dest);
 
@@ -868,6 +869,15 @@
     if (rel < 245) return '왼쪽 뒤';
     if (rel < 295) return '왼쪽';
     return '왼쪽 앞';
+  }
+
+  function paintTotal() {
+    var el = $('route-total');
+    if (!el) return;
+    var sum = 0;
+    S.points.forEach(function (p) { sum += p.legFromPrev || 0; });
+    if (!sum) { el.textContent = ''; return; }
+    el.textContent = '모두 약 ' + fmtDist(sum) + ' · 걸어서 ' + fmtMin(sum);
   }
 
   function updateGuidance(force) {

@@ -198,6 +198,7 @@ body{
   margin:0;font-size:26px;font-weight:900;letter-spacing:-0.03em;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
+.route-total{display:block;font-size:16px;font-weight:800;color:var(--blue);margin-top:1px}
 
 .guidance{
   display:flex;align-items:center;gap:14px;
