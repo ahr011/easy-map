@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="icon-180.png" />
-<link rel="stylesheet" href="style.css?v=4" />
+<link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
 
@@ -100,7 +100,6 @@
       <h1 id="dest-name" class="route-title">도착지</h1>
       <span id="route-total" class="route-total"></span>
     </div>
-    <button id="btn-compass" class="compass-btn" type="button" aria-pressed="false">🧭 나침반 켜기</button>
   </header>
 
   <div id="route-notice" class="notice hidden" role="status"></div>
@@ -113,7 +112,10 @@
     </div>
   </div>
 
-  <div id="map" class="map" role="img" aria-label="약도 지도"></div>
+  <div class="map-wrap">
+    <div id="map" class="map" role="img" aria-label="약도 지도"></div>
+    <button id="btn-compass" class="compass-btn float" type="button" aria-pressed="false">🧭 나침반 켜기</button>
+  </div>
 
   <h2 class="sec-title">이렇게 가세요</h2>
   <div id="steps" class="steps" aria-live="polite"></div>
@@ -141,7 +143,7 @@
   </div>
 </section>
 
-<script src="config.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="config.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
