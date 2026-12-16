@@ -1073,15 +1073,35 @@
     rvFlash.t = setTimeout(function () { rvMessage(''); }, ms || 1500);
   }
 
-  /* 카메라를 지정한 방위각(0=북쪽, 시계방향)으로 돌립니다 */
+  /* 카메라를 지정한 방위각(0=북쪽, 시계방향)으로 돌립니다.
+   * 파노라마가 아직 불러오는 중에 setViewpoint를 부르면 무시되기 때문에
+   * (2026-12-16 확인) 실제로 시점이 맞을 때까지 잠깐 동안 다시 맞춥니다. */
   function aimAt(deg) {
     if (!S.rv) return;
     var pan = Math.round((((Number(deg) || 0) % 360) + 360) % 360);
-    var put = function () {
-      try { S.rv.setViewpoint({ pan: pan, tilt: 0, zoom: 0 }); } catch (e) { }
+    var target = { pan: pan, tilt: 0, zoom: 0 };
+    var tries = 0;
+    S.rvAimSeq = (S.rvAimSeq || 0) + 1;
+    var seq = S.rvAimSeq;
+    clearInterval(S.rvAimTimer);
+
+    var attempt = function () {
+      if (seq !== S.rvAimSeq || !S.rv) { clearInterval(S.rvAimTimer); return; }
+      tries++;
+      var v = null;
+      try { v = S.rv.getViewpoint(); } catch (e) { }
+      var diff = 360;
+      if (v && typeof v.pan === 'number') {
+        diff = ((v.pan - pan) % 360 + 360) % 360;
+        if (diff > 180) diff = 360 - diff;
+      }
+      if (diff <= 2.5) { clearInterval(S.rvAimTimer); return; }
+      try { S.rv.setViewpoint(target); } catch (e) { }
+      if (tries > 12) clearInterval(S.rvAimTimer);   // 약 3초 동안에도 안 되면 그만
     };
-    setTimeout(put, 100);
-    setTimeout(put, 360);
+
+    attempt();
+    S.rvAimTimer = setInterval(attempt, 250);
   }
 
   /* 한 칸 이동: 파노라마를 불러오고 목적지 진행 방향을 바라보게 합니다 */
