@@ -18,7 +18,7 @@
   var FAV_KEY = 'easymap.favorites.v1';
   var GPS_OK_KEY = 'easy_map_gps_ok';
   var SMALL_CLINIC = /(의원|치과|한의원|약국|동물|요양|보건소|클리닉)/;
-  var NOT_A_BUILDING = /(ATM|자동화점|365코너|무인|주차장|충전소|편의점|부스)/i;
+  var NOT_A_BUILDING = /(ATM|자동화점|365|무인|주차장|충전소|편의점|부스|금융센터|대표부)/i;
   var WALK_M_PER_MIN = 67;   // 시속 4km
   var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
   var ME_LABEL = '현재 내 위치';  // GPS 출발지 표기
@@ -1098,10 +1098,10 @@
     if (path.length < 2) return;
 
     var casing = new kakao.maps.Polyline({
-      path: path, strokeWeight: 16, strokeColor: '#ffffff', strokeOpacity: 0.95, strokeStyle: 'solid'
+      path: path, strokeWeight: 18, strokeColor: '#ffffff', strokeOpacity: 1, strokeStyle: 'solid'
     });
     var main = new kakao.maps.Polyline({
-      path: path, strokeWeight: 9, strokeColor: '#0b57d0', strokeOpacity: 0.95, strokeStyle: 'solid'
+      path: path, strokeWeight: 11, strokeColor: '#0b57d0', strokeOpacity: 1, strokeStyle: 'solid'
     });
     casing.setMap(map);
     main.setMap(map);
@@ -1140,7 +1140,7 @@
     var bounds = new kakao.maps.LatLngBounds();
     S.points.forEach(function (p) { bounds.extend(KL(p.latlng)); });
     S.routeCoords.forEach(function (c) { bounds.extend(KL(c)); });
-    map.setBounds(bounds, 70, 70, 90, 70);
+    map.setBounds(bounds, 36, 36, 44, 36);
   }
 
   /* ---------------------------------------------------------------- 안내 문장 */
