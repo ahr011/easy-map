@@ -958,11 +958,11 @@
       var turn = (b0 !== null && b1 !== null) ? angleDiff(b0, b1) : 0;
       var signed = (b0 !== null && b1 !== null) ? ((b1 - b0 + 540) % 360) - 180 : 0;
       var sharp = turnSharp(st.modifier || '');
-      if (!crosswalk && !turnGuide && turn < 28 && sharp === 0) return;
+      if (!crosswalk && !turnGuide && turn < 35 && sharp === 0) return;
       var modifier = st.modifier || '';
       if (!modifier) {
         if (turn >= 55) modifier = signed > 0 ? 'right' : 'left';
-        else if (turn >= 28) modifier = signed > 0 ? 'slight right' : 'slight left';
+        else if (turn >= 35) modifier = signed > 0 ? 'slight right' : 'slight left';
         else modifier = crosswalk ? 'crosswalk' : 'straight';
       }
       var roadMatch = guide.match(/\(([^)]+)\)\s*$/);
@@ -973,23 +973,23 @@
       });
     });
 
-    // 45m 안에 겹치는 후보는 더 중요한 하나만 남깁니다
+    // 70m 안에 겹치는 후보는 더 중요한 하나만 남깁니다 (번호가 너무 많아지지 않게)
     cands.sort(function (x, y) { return x.cum - y.cum; });
     var mids = [];
     cands.forEach(function (c) {
       var last = mids[mids.length - 1];
-      if (last && c.cum - last.cum < 45) {
+      if (last && c.cum - last.cum < 70) {
         if (c.prio > last.prio) mids[mids.length - 1] = c;
       } else {
         mids.push(c);
       }
     });
 
-    // 번호 사이가 420m 넘게 벌어지면 직선 중간 번호를 넣습니다
+    // 번호 사이가 500m 넘게 벌어지면 직선 중간 번호를 넣습니다
     var filled = [], prevCum = 0;
     mids.concat([{ cum: D, endMark: true }]).forEach(function (m) {
-      while (m.cum - prevCum > 420) {
-        prevCum += 360;
+      while (m.cum - prevCum > 500) {
+        prevCum += 420;
         if (D - prevCum < 80) break;
         filled.push({ cum: prevCum, modifier: 'straight', road: '', guidance: '', prio: 0 });
       }
@@ -997,8 +997,8 @@
     });
     mids = filled;
 
-    // 그래도 너무 많으면 덜 꺾이는 곳부터 뺍니다 (최대 중간 14개)
-    while (mids.length > 14) {
+    // 그래도 너무 많으면 덜 꺾이는 곳부터 뺍니다 (전체 최대 10개)
+    while (mids.length > 8) {
       var dropIdx = 0, dropPrio = Infinity;
       mids.forEach(function (m, i) {
         if ((m.prio || 0) < dropPrio) { dropPrio = m.prio || 0; dropIdx = i; }
