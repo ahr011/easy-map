@@ -1548,6 +1548,11 @@
     var box = $('rv-nums');
     if (!box) return;
     box.textContent = '';
+    // 번호가 많아도 화면 밖으로 밀려나지 않게 한 줄에 다 들어갈 열 수를 정합니다
+    var n = S.points.length;
+    var cols = n <= 7 ? Math.max(1, n) : n <= 14 ? 7 : 8;
+    box.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+    box.classList.toggle('compact', n > 5);
     S.points.forEach(function (pt, i) {
       var b = document.createElement('button');
       b.type = 'button';
