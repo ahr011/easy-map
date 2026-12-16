@@ -175,6 +175,14 @@ body{
 .foot-note{text-align:center;color:#8b95a3;font-size:14px;margin:34px 0 0}
 
 /* ---------- 약도 화면 ---------- */
+.mode-row{display:flex;gap:10px;margin:4px 0 12px}
+.mode-btn{
+  flex:1;min-height:58px;padding:10px 8px;border-radius:16px;
+  border:2px solid var(--line);background:#fff;color:var(--ink-mid);
+  font-family:inherit;font-size:20px;font-weight:900;letter-spacing:-0.02em;cursor:pointer;
+}
+.mode-btn[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:var(--shadow)}
+.mode-btn:active{transform:scale(.98)}
 .route-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}
 .round-btn{
   flex:none;width:54px;height:54px;border-radius:50%;

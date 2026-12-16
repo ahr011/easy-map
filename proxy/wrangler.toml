@@ -1,0 +1,5 @@
+name = "easy-map-route-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# 시크릿은 대시보드 또는 `wrangler secret put KAKAO_REST_KEY` 로 넣습니다. 코드에 키를 적지 마세요.

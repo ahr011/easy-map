@@ -52,7 +52,12 @@
     routeCoords: [],    // 실제 도보 경로 좌표 [{lat,lng}]
     routeCum: [],       // 경로 시작부터의 누적 거리(m)
     routeDistM: 0,
-    routeIsReal: false, // 실제 도보 경로를 받았는지 (아니면 직선 약도 폴백)
+    routeIsReal: false, // 실제 경로를 받았는지 (아니면 직선 약도 폴백)
+    mode: 'walk',       // walk | transit
+    routeSource: '',    // kakao | osm | sketch
+    routeTimeSec: 0,
+    routeFare: 0,
+    routeTransfers: 0,
     compassUserOff: false,
     autoCompassTried: false,
     rvIdx: 0,           // 지금 보는 빠른 요약 번호의 인덱스 (0 = 1번)
@@ -555,10 +560,17 @@
   }
 
   /* ---------------------------------------------------------------- 약도 만들기 */
-  async function goTo(dest) {
+  function paintMode() {
+    var w = $('btn-mode-walk'), t = $('btn-mode-transit');
+    if (w) w.setAttribute('aria-pressed', S.mode === 'walk' ? 'true' : 'false');
+    if (t) t.setAttribute('aria-pressed', S.mode === 'transit' ? 'true' : 'false');
+  }
+
+  async function goTo(dest, opts) {
     if (S.busy) return;
     S.busy = true;
     S.dest = dest;
+    var wantMode = (opts && opts.mode) || null;
     var origin = currentOrigin();
     show('route');
     $('dest-name').textContent = dest.name;
@@ -588,14 +600,19 @@
         return;
       }
 
-      var pts = await buildPoints(origin, dest);
+      // 멀면 대중교통, 가까우면 도보를 먼저 보여 줍니다 (위 버튼으로 바꿀 수 있어요)
+      var straightM = hav(origin.latlng, { lat: dest.lat, lng: dest.lng });
+      S.mode = wantMode || (straightM > 3000 ? 'transit' : 'walk');
+      paintMode();
+      var pts = await buildPoints(origin, dest, S.mode);
+      paintMode();
       S.points = pts;
       S.targetIdx = 1;
       renderSteps();
       drawMap();
       paintTotal();
       updateGuidance(true);
-      updateKakaoLink(origin, dest);
+      updateKakaoLink(origin, dest, S.mode);
 
       var total = pts[pts.length - 1].legFromPrev || 0;
       if (origin.kind === 'gps') startWatch();
@@ -611,6 +628,173 @@
   /* ---------------------------------------------------------------- 빠른 요약 (실제 도보 경로) */
   /* 현재 위치에서 목적지까지 실제 걸을 수 있는 가장 짧은 길을 받아옵니다.
    * 실패하면 기존 직선 랜드마크 약도로 돌아갑니다. */
+
+  /* 카카오 도보/대중교통 경로 (프록시 경유). 프록시가 없으면 실패하고 OSM으로 넘어갑니다. */
+  function routeProxyBase() {
+    var cfg = window.EASYMAP_CONFIG || {};
+    return String(cfg.routeProxyUrl || '').replace(/\/+$/, '');
+  }
+  function fetchKakao(path, A, B, originName, destName, extra) {
+    var base = routeProxyBase();
+    if (!base) return Promise.reject(new Error('no-proxy'));
+    var q = '?start_x=' + A.lng.toFixed(6) + '&start_y=' + A.lat.toFixed(6) +
+      '&end_x=' + B.lng.toFixed(6) + '&end_y=' + B.lat.toFixed(6) +
+      '&s_name=' + encodeURIComponent(originName || '출발') +
+      '&e_name=' + encodeURIComponent(destName || '도착') + (extra || '');
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 12000) : null;
+    return fetch(base + path + q, ctl ? { signal: ctl.signal } : undefined).then(function (r) {
+      if (timer) clearTimeout(timer);
+      if (!r.ok) throw new Error('kakao-route-http-' + r.status);
+      return r.json();
+    }).catch(function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+
+  function fetchKakaoWalk(A, B, originName, destName) {
+    return fetchKakao('/walk', A, B, originName, destName, '&route_mode=SHORTEST').then(function (d) {
+      if (!d || d.status !== 'OK' || !d.route) throw new Error('kakao-walk-' + (d && d.status));
+      var coords = [], steps = [], cum = 0;
+      (d.route.legs || []).forEach(function (leg) {
+        (leg.steps || []).forEach(function (st) {
+          var pr = st.properties || {};
+          var pts = ((st.path && st.path.points) || []).map(function (c) {
+            return { lat: Number(c[1]), lng: Number(c[0]) };
+          });
+          pts.forEach(function (pt) {
+            var last = coords[coords.length - 1];
+            if (!last || hav(last, pt) > 1) coords.push(pt);
+          });
+          steps.push({
+            cum: cum, modifier: '', guidance: pr.guidance || '', name: '',
+            distAfter: Number(pr.distance) || 0
+          });
+          cum += Number(pr.distance) || 0;
+        });
+      });
+      var distM = Number(d.route.properties && d.route.properties.totalDistance) || cum;
+      if (coords.length < 2 || !(distM > 0)) throw new Error('kakao-walk-bad');
+      return { coords: coords, distM: distM, steps: steps };
+    });
+  }
+
+  function fetchKakaoTransit(A, B, originName, destName) {
+    return fetchKakao('/transit', A, B, originName, destName, '').then(function (d) {
+      if (!d || d.status !== 'OK' || !d.routes || !d.routes.length) {
+        throw new Error('kakao-transit-' + (d && d.status));
+      }
+      // 부모님용: 시간보다 환승이 적은 길을 우선합니다
+      var best = null, bestScore = Infinity;
+      d.routes.forEach(function (r) {
+        var pr = r.properties || {};
+        var score = (Number(pr.totalTime) || 0) + (Number(pr.transfers) || 0) * 600;
+        if (score < bestScore) { bestScore = score; best = r; }
+      });
+      var pr = best.properties || {};
+      var coords = [];
+      var steps = (best.steps || []).map(function (st) {
+        var sp = st.properties || {};
+        var pts = ((st.path && st.path.points) || []).map(function (c) {
+          return { lat: Number(c[1]), lng: Number(c[0]) };
+        });
+        pts.forEach(function (pt) {
+          var last = coords[coords.length - 1];
+          if (!last || hav(last, pt) > 1) coords.push(pt);
+        });
+        return {
+          type: sp.type || 'WALKING',
+          guidance: sp.guidance || '',
+          distance: Number(sp.distance) || 0,
+          time: Number(sp.time) || 0,
+          stops: (sp.stops || []).map(function (x) { return x.name || ''; }).filter(Boolean),
+          vehicles: (sp.vehicles || []).map(function (v) {
+            return ((v.type || '') + ' ' + (v.name || '')).trim();
+          }).filter(Boolean),
+          points: pts
+        };
+      });
+      if (!steps.length || coords.length < 2) throw new Error('kakao-transit-bad');
+      return {
+        coords: coords,
+        distM: Number(pr.totalDistance) || 0,
+        timeSec: Number(pr.totalTime) || 0,
+        transfers: Number(pr.transfers) || 0,
+        fare: Number(pr.fare && (pr.fare.value || pr.fare.min)) || 0,
+        steps: steps
+      };
+    });
+  }
+
+  /* 대중교통 빠른 요약: 1 출발 → 타는 곳 → 내리는 곳/환승 → … → 목적지 */
+  function buildTransitPoints(origin, dest, troute) {
+    var A = origin.latlng, B = { lat: dest.lat, lng: dest.lng };
+    var pts = [{
+      role: 'start', name: origin.name, kindIcon: '📍',
+      kindLabel: '여기서 출발해요', addr: origin.addr || '',
+      latlng: A, cumM: 0, legFromPrev: 0, legTimeSec: 0
+    }];
+    var cum = 0, cumTime = 0;
+    troute.steps.forEach(function (st, idx) {
+      var isVehicle = st.type === 'BUS' || st.type === 'SUBWAY';
+      var startPt = st.points[0] || A;
+      var endPt = st.points[st.points.length - 1] || B;
+      if (isVehicle) {
+        var icon = st.type === 'BUS' ? '🚌' : '🚇';
+        var veh = st.vehicles.join(', ') || (st.type === 'BUS' ? '버스' : '지하철');
+        var boardName = st.stops[0] || '타는 곳';
+        var alightName = st.stops[st.stops.length - 1] || '내리는 곳';
+        pts.push({
+          role: 'stop', name: boardName, kindIcon: icon,
+          kindLabel: veh + ' 타기' + (st.stops.length > 1 ? ' · ' + (st.stops.length - 1) + '정거장' : ''),
+          addr: st.guidance || '', latlng: startPt,
+          cumM: cum, legFromPrev: 0, legTimeSec: 0
+        });
+        cum += st.distance; cumTime += st.time;
+        pts.push({
+          role: 'stop', name: alightName, kindIcon: icon,
+          kindLabel: '여기서 내려요',
+          addr: '', latlng: endPt,
+          cumM: cum, legFromPrev: 0, legTimeSec: st.time
+        });
+      } else {
+        cum += st.distance; cumTime += st.time;
+        // 긴 도보 구간은 중간 안내를 하나 넣습니다 (처음/마지막 도보는 타는 곳/목적지가 안내)
+        if (st.distance >= 500 && idx > 0 && idx < troute.steps.length - 1) {
+          pts.push({
+            role: 'stop', name: '걸어가는 길', kindIcon: '🚶',
+            kindLabel: st.guidance || '다음 타는 곳까지 걸어가요',
+            addr: '', latlng: endPt,
+            cumM: cum, legFromPrev: 0, legTimeSec: st.time
+          });
+        }
+      }
+    });
+    pts.push({
+      role: 'end', name: dest.name, kindIcon: '🏠',
+      kindLabel: dest.placeName && dest.placeName !== dest.name ? dest.placeName : '도착하는 곳',
+      addr: dest.addr || '', latlng: B,
+      cumM: Math.max(cum, troute.distM || 0), legFromPrev: 0, legTimeSec: 0
+    });
+    // 너무 가까운 연속 포인트는 하나로 (탑승 직후 하차 등)
+    var kept = [];
+    pts.forEach(function (pt) {
+      var last = kept[kept.length - 1];
+      if (last && pt.role === 'stop' && last.role === 'stop' && hav(last.latlng, pt.latlng) < 40) return;
+      kept.push(pt);
+    });
+    for (var i = 1; i < kept.length; i++) {
+      kept[i].legFromPrev = Math.max(0, kept[i].cumM - kept[i - 1].cumM);
+      if (!kept[i].legTimeSec && kept[i].legFromPrev > 0 && kept[i].role !== 'end') {
+        kept[i].legTimeSec = Math.round(kept[i].legFromPrev / WALK_M_PER_MIN * 60);
+      }
+    }
+    kept.forEach(function (pt, i) {
+      var nxt = kept[i + 1], prv = kept[i - 1];
+      pt.aimBearing = nxt ? bearing(pt.latlng, nxt.latlng)
+        : (prv ? bearing(prv.latlng, pt.latlng) : 0);
+    });
+    return kept;
+  }
+
   function fetchWalkRoute(A, B) {
     var url = WALK_ROUTE_URL +
       A.lng.toFixed(6) + ',' + A.lat.toFixed(6) + ';' +
@@ -736,16 +920,17 @@
     var wantMid = D < 350 ? 0 : D < 800 ? 1 : D < 1500 ? 2 : D < 2500 ? 3 : D < 4000 ? 4 : D < 6000 ? 5 : 6;
 
     var cands = route.steps.filter(function (st) {
+      var turnGuide = /(왼쪽|오른쪽|횡단보도|건너|꺾|회전)/.test(st.guidance || '');
       return st.type !== 'depart' && st.type !== 'arrive' &&
-        st.cum > 100 && st.cum < D - 100 && turnSharp(st.modifier) > 0;
+        st.cum > 100 && st.cum < D - 100 && (turnSharp(st.modifier) > 0 || turnGuide);
     });
 
     var mids = [];
     for (var i = 0; i < wantMid; i++) {
       var ideal = D * (i + 1) / (wantMid + 1);
       var sorted = cands.slice().sort(function (x, y) {
-        var sx = Math.abs(x.cum - ideal) - turnSharp(x.modifier) * 45;
-        var sy = Math.abs(y.cum - ideal) - turnSharp(y.modifier) * 45;
+        var sx = Math.abs(x.cum - ideal) - turnSharp(x.modifier) * 45 - (x.guidance ? 30 : 0);
+        var sy = Math.abs(y.cum - ideal) - turnSharp(y.modifier) * 45 - (y.guidance ? 30 : 0);
         return sx - sy;
       });
       var prevCum = mids.length ? mids[mids.length - 1].cum : 0;
@@ -754,7 +939,7 @@
         if (sorted[j].cum - prevCum >= 120 && D - sorted[j].cum >= 100) { picked = sorted[j]; break; }
       }
       if (picked) {
-        mids.push({ cum: picked.cum, modifier: picked.modifier, road: picked.name });
+        mids.push({ cum: picked.cum, modifier: picked.modifier, road: picked.name, guidance: picked.guidance || '' });
       } else if (ideal - prevCum >= 120 && D - ideal >= 100) {
         var road = '';
         route.steps.forEach(function (st) { if (st.cum <= ideal) road = st.name || road; });
@@ -775,7 +960,7 @@
       var m = mids[k];
       var at = routePointAt(m.cum);
       var lm = await landmarkNear(at);
-      var tt = turnText(m.modifier);
+      var tt = m.guidance ? m.guidance : turnText(m.modifier);
       var name, kindLabel, icon, addr = '';
       if (lm) {
         name = lm.name;
@@ -809,30 +994,63 @@
     return pts;
   }
 
-  async function buildPoints(origin, dest) {
+  async function buildPoints(origin, dest, mode) {
     var A = origin.latlng, B = { lat: dest.lat, lng: dest.lng };
     var straight = hav(A, B);
     S.routeCoords = []; S.routeCum = []; S.routeDistM = 0; S.routeIsReal = false;
+    S.routeSource = ''; S.routeTimeSec = 0; S.routeFare = 0; S.routeTransfers = 0;
+
+    function setRoute(route, source) {
+      S.routeCoords = route.coords;
+      S.routeCum = [0];
+      for (var i = 1; i < route.coords.length; i++) {
+        S.routeCum.push(S.routeCum[i - 1] + hav(route.coords[i - 1], route.coords[i]));
+      }
+      S.routeDistM = route.distM;
+      S.routeIsReal = true;
+      S.routeSource = source;
+    }
+    function finish(pts) {
+      pts.forEach(function (p, idx) { p.num = idx + 1; });
+      return pts;
+    }
+
+    if (mode === 'transit') {
+      try {
+        var troute = await fetchKakaoTransit(A, B, origin.name, dest.name);
+        setRoute(troute, 'kakao');
+        S.routeTimeSec = troute.timeSec;
+        S.routeFare = troute.fare;
+        S.routeTransfers = troute.transfers;
+        return finish(buildTransitPoints(origin, dest, troute));
+      } catch (e) {
+        S.mode = 'walk';
+        paintMode();
+        notice('route-notice', '대중교통 경로를 아직 불러올 수 없어 걸어가는 길로 보여드려요.');
+      }
+    }
 
     var pts = null;
     if (straight >= 30) {
+      // 카카오 도보 경로 우선, 안 되면 OpenStreetMap
+      var route = null, source = '';
       try {
-        var route = await fetchWalkRoute(A, B);
-        // 경로가 직선보다 말도 안 되게 길거나 짧으면 믿지 않습니다
+        route = await fetchKakaoWalk(A, B, origin.name, dest.name);
+        source = 'kakao';
+      } catch (e1) {
+        try { route = await fetchWalkRoute(A, B); source = 'osm'; } catch (e2) { route = null; }
+      }
+      if (route) {
         if (route.distM < straight * 0.75 || route.distM > straight * 2.5 + 800) {
-          throw new Error('route-unlikely');
+          route = null;
+        } else {
+          setRoute(route, source);
+          pts = await buildSummaryPoints(origin, dest, route);
         }
-        S.routeCoords = route.coords;
-        S.routeCum = [0];
-        for (var i = 1; i < route.coords.length; i++) {
-          S.routeCum.push(S.routeCum[i - 1] + hav(route.coords[i - 1], route.coords[i]));
-        }
-        S.routeDistM = route.distM;
-        S.routeIsReal = true;
-        pts = await buildSummaryPoints(origin, dest, route);
-      } catch (e) {
-        S.routeCoords = []; S.routeCum = []; S.routeDistM = 0; S.routeIsReal = false;
-        pts = null;
+      }
+      if (!pts) {
+        S.routeCoords = []; S.routeCum = []; S.routeDistM = 0;
+        S.routeIsReal = false; S.routeSource = '';
       }
     }
     if (!pts) {
@@ -842,14 +1060,14 @@
       pts.forEach(function (p) { cum += p.legFromPrev || 0; p.cumM = cum; });
       S.routeCum = pts.map(function (p) { return p.cumM; });
       S.routeDistM = cum;
+      S.routeSource = 'sketch';
       pts.forEach(function (p, idx) {
         var nxt = pts[idx + 1], prv = pts[idx - 1];
         p.aimBearing = nxt ? bearing(p.latlng, nxt.latlng)
           : (prv ? bearing(prv.latlng, p.latlng) : 0);
       });
     }
-    pts.forEach(function (p, idx) { p.num = idx + 1; });
-    return pts;
+    return finish(pts);
   }
 
   async function buildPointsFallback(origin, dest) {
@@ -982,7 +1200,8 @@
       nm.textContent = p.name;
       var dist = document.createElement('div');
       dist.className = 'step-dist';
-      dist.textContent = i === 0 ? '출발' : p.legFromPrev < 30 ? '바로 앞' : fmtDist(p.legFromPrev) + ' · ' + fmtMin(p.legFromPrev);
+      dist.textContent = i === 0 ? '출발' : p.legFromPrev < 30 ? '바로 앞'
+        : fmtDist(p.legFromPrev) + ' · ' + (p.legTimeSec ? Math.max(1, Math.round(p.legTimeSec / 60)) + '분' : fmtMin(p.legFromPrev));
       top.appendChild(nm); top.appendChild(dist);
 
       var kind = document.createElement('div');
@@ -1169,6 +1388,13 @@
     var sum = S.routeDistM || 0;
     if (!sum) S.points.forEach(function (p) { sum += p.legFromPrev || 0; });
     if (!sum) { el.textContent = ''; return; }
+    if (S.mode === 'transit' && S.routeSource === 'kakao') {
+      el.textContent = '모두 약 ' + fmtDist(sum) + ' · ' +
+        Math.max(1, Math.round(S.routeTimeSec / 60)) + '분' +
+        (S.routeTransfers ? ' · 환승 ' + S.routeTransfers + '번' : ' · 환승 없음') +
+        (S.routeFare ? ' · 요금 ' + S.routeFare.toLocaleString('ko-KR') + '원' : '');
+      return;
+    }
     el.textContent = '모두 약 ' + fmtDist(sum) + ' · 걸어서 ' + fmtMin(sum) +
       (S.routeIsReal ? ' · 가장 짧은 길' : '');
   }
@@ -1242,7 +1468,7 @@
     return n.length > 40 ? n.slice(0, 40) : n;
   }
 
-  function updateKakaoLink(origin, dest) {
+  function updateKakaoLink(origin, dest, mode) {
     var a = $('btn-kakaomap');
     if (!a || !dest) return;
     var from = (origin && origin.latlng) || S.myLoc || null;
@@ -1251,7 +1477,7 @@
 
     if (from) {
       var oName = encodeURIComponent(kakaoPlaceName((origin && origin.name) || ME_LABEL, ME_LABEL));
-      a.href = 'https://map.kakao.com/link/by/walk/from/' + oName +
+      a.href = 'https://map.kakao.com/link/by/' + (mode === 'transit' ? 'traffic' : 'walk') + '/from/' + oName +
         ',' + Number(from.lat).toFixed(6) + ',' + Number(from.lng).toFixed(6) +
         '/to/' + to;
     } else {
@@ -1511,6 +1737,8 @@
     on($('btn-gps-manual'), 'click', openOriginPanel);
 
     on($('btn-home'), 'click', function () { show('home'); renderFavs(); });
+    on($('btn-mode-walk'), 'click', function () { if (S.dest && S.mode !== 'walk') goTo(S.dest, { mode: 'walk' }); });
+    on($('btn-mode-transit'), 'click', function () { if (S.dest && S.mode !== 'transit') goTo(S.dest, { mode: 'transit' }); });
     on($('btn-roadview'), 'click', openRoadviewHere);
     on($('btn-rv-back'), 'click', function () { show('route'); relayoutMapSoon(); });
     on($('btn-rv-back2'), 'click', function () { show('route'); relayoutMapSoon(); });
