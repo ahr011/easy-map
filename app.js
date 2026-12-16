@@ -5,15 +5,6 @@
 (function () {
   'use strict';
 
-  /* iOS Safari/Chrome 아래 도구막대에 가리지 않게 실제 보이는 높이를 맞춥니다 */
-  function fitVisibleHeight() {
-    var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-    if (h) document.documentElement.style.setProperty('--app-height', h + 'px');
-  }
-  fitVisibleHeight();
-  window.addEventListener('resize', fitVisibleHeight);
-  window.addEventListener('orientationchange', function () { setTimeout(fitVisibleHeight, 250); });
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', fitVisibleHeight);
 
   /* ---------------------------------------------------------------- 상수 */
   var CATS = [
@@ -958,11 +949,11 @@
       var turn = (b0 !== null && b1 !== null) ? angleDiff(b0, b1) : 0;
       var signed = (b0 !== null && b1 !== null) ? ((b1 - b0 + 540) % 360) - 180 : 0;
       var sharp = turnSharp(st.modifier || '');
-      if (!crosswalk && !turnGuide && turn < 35 && sharp === 0) return;
+      if (!crosswalk && !turnGuide && turn < 28 && sharp === 0) return;
       var modifier = st.modifier || '';
       if (!modifier) {
         if (turn >= 55) modifier = signed > 0 ? 'right' : 'left';
-        else if (turn >= 35) modifier = signed > 0 ? 'slight right' : 'slight left';
+        else if (turn >= 28) modifier = signed > 0 ? 'slight right' : 'slight left';
         else modifier = crosswalk ? 'crosswalk' : 'straight';
       }
       var roadMatch = guide.match(/\(([^)]+)\)\s*$/);
@@ -973,23 +964,23 @@
       });
     });
 
-    // 70m 안에 겹치는 후보는 더 중요한 하나만 남깁니다 (번호가 너무 많아지지 않게)
+    // 45m 안에 겹치는 후보는 더 중요한 하나만 남깁니다
     cands.sort(function (x, y) { return x.cum - y.cum; });
     var mids = [];
     cands.forEach(function (c) {
       var last = mids[mids.length - 1];
-      if (last && c.cum - last.cum < 70) {
+      if (last && c.cum - last.cum < 45) {
         if (c.prio > last.prio) mids[mids.length - 1] = c;
       } else {
         mids.push(c);
       }
     });
 
-    // 번호 사이가 500m 넘게 벌어지면 직선 중간 번호를 넣습니다
+    // 번호 사이가 420m 넘게 벌어지면 직선 중간 번호를 넣습니다
     var filled = [], prevCum = 0;
     mids.concat([{ cum: D, endMark: true }]).forEach(function (m) {
-      while (m.cum - prevCum > 500) {
-        prevCum += 420;
+      while (m.cum - prevCum > 420) {
+        prevCum += 360;
         if (D - prevCum < 80) break;
         filled.push({ cum: prevCum, modifier: 'straight', road: '', guidance: '', prio: 0 });
       }
@@ -997,8 +988,8 @@
     });
     mids = filled;
 
-    // 그래도 너무 많으면 덜 꺾이는 곳부터 뺍니다 (전체 최대 10개)
-    while (mids.length > 8) {
+    // 그래도 너무 많으면 덜 꺾이는 곳부터 뺍니다 (최대 중간 14개)
+    while (mids.length > 14) {
       var dropIdx = 0, dropPrio = Infinity;
       mids.forEach(function (m, i) {
         if ((m.prio || 0) < dropPrio) { dropPrio = m.prio || 0; dropIdx = i; }
@@ -1558,11 +1549,12 @@
     var box = $('rv-nums');
     if (!box) return;
     box.textContent = '';
-    // 번호가 많아도 화면 밖으로 밀려나지 않게 한 줄에 다 들어갈 열 수를 정합니다
-    var n = S.points.length;
-    var cols = n <= 7 ? Math.max(1, n) : n <= 14 ? 7 : 8;
-    box.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
-    box.classList.toggle('compact', n > 5);
+    // 번호는 한 번에 5개만 크게 보이고, 나머지는 옆으로 밀어 봅니다
+    box.classList.toggle('few', S.points.length <= 5);
+    var guide = document.querySelector('.rv-guide');
+    if (guide) guide.innerHTML = S.points.length > 5
+      ? '아래 <b>번호</b>를 누르세요 · <b>옆으로 밀면</b> 다음 번호가 나와요'
+      : '아래 <b>번호</b>를 누르면 그 자리 사진으로 바로 이동해요';
     S.points.forEach(function (pt, i) {
       var b = document.createElement('button');
       b.type = 'button';
