@@ -364,10 +364,11 @@ button.mk:active{transform:scale(.92)}
    화면 높이(svh/dvh)에도 그 높이가 들어오지 않습니다.
    그래서 도구막대가 덮는 높이(실측 약 57pt)보다 넉넉하게 아래 여백을 따로 둬서
    번호 버튼이 도구막대 위에 다 보이게 합니다.
+   88px에서는 번호 버튼 아래쪽이 도구막대에 반쯤 걸려서 120px로 더 올렸습니다.
    (홈 화면에 추가해 전체 화면으로 열면 도구막대가 없어 기본 여백 + safe-area만 씁니다) */
 @supports (-webkit-touch-callout: none){
   @media (hover: none) and (pointer: coarse) and (display-mode: browser){
-    .screen.rv-screen{--rv-foot-b:calc(88px + env(safe-area-inset-bottom, 0px))}
+    .screen.rv-screen{--rv-foot-b:calc(120px + env(safe-area-inset-bottom, 0px))}
   }
 }
 .roadview{position:absolute;inset:0;width:100%;height:100%;background:#2a2f36}
