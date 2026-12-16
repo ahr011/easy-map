@@ -245,9 +245,9 @@ body{
 .mk.start{background:#0f7b3f;width:auto;padding:0 14px;height:40px;border-radius:20px;font-size:17px}
 .mk.end{background:var(--red);width:auto;padding:0 14px;height:40px;border-radius:20px;font-size:17px}
 .mk.stop{background:var(--blue);font-size:19px}
-.mk.below{margin-top:34px}
+.mk.below{margin-top:34px;width:auto;height:34px;padding:0 12px;border-radius:17px;font-size:15px}
 
-/* 내 위치 + 바라보는 방향 부채꼴 */
+/* 현재 내 위치 + 바라보는 방향 부채꼴 */
 .me-wrap{position:relative;width:70px;height:70px;display:flex;align-items:center;justify-content:center}
 .me-rot{
   position:absolute;inset:0;

@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="icon-180.png" />
-<link rel="stylesheet" href="style.css?v=5" />
+<link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
 
@@ -39,14 +39,14 @@
       지금 서 있는 곳에서 출발하는 길을 알려 드려요.<br>
       화면에 위치를 물으면 <b>허용</b>을 눌러 주세요.
     </p>
-    <button id="btn-gps-allow" class="big-btn primary" type="button">📍 내 위치 쓰기 (허용)</button>
+    <button id="btn-gps-allow" class="big-btn primary" type="button">📍 현재 내 위치 사용 (허용)</button>
     <button id="btn-gps-manual" class="big-btn ghost" type="button">출발지 직접 정하기</button>
   </div>
 
   <div class="origin-row">
     <span class="origin-label">출발하는 곳</span>
     <button id="btn-origin" class="origin-chip" type="button">
-      <span id="origin-text">📍 내 위치 (확인 중…)</span>
+      <span id="origin-text">📍 현재 내 위치 (확인 중…)</span>
       <span class="origin-edit">바꾸기</span>
     </button>
   </div>
@@ -59,7 +59,7 @@
              placeholder="예: 우리 집, 구산역" autocomplete="off" />
       <button id="btn-origin-search" class="big-btn primary" type="button">찾기</button>
     </div>
-    <button id="btn-origin-gps" class="big-btn ghost" type="button">📍 다시 내 위치로</button>
+    <button id="btn-origin-gps" class="big-btn ghost" type="button">📍 다시 현재 내 위치로</button>
     <div id="origin-results" class="card-list"></div>
   </section>
 
@@ -143,7 +143,7 @@
   </div>
 </section>
 
-<script src="config.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="config.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

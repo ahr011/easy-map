@@ -20,6 +20,7 @@
   var NOT_A_BUILDING = /(ATM|자동화점|365코너|무인|주차장|충전소|편의점|부스)/i;
   var WALK_M_PER_MIN = 67;   // 시속 4km
   var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
+  var ME_LABEL = '현재 내 위치';  // GPS 출발지 표기
 
   /* ---------------------------------------------------------------- 상태 */
   var S = {
@@ -144,7 +145,7 @@
       if (S.meOverlay) { try { S.meOverlay.setPosition(KL(S.myLoc)); } catch (e) { } }
       if (S.meLabelOverlay) { try { S.meLabelOverlay.setPosition(KL(S.myLoc)); } catch (e) { } }
       if (!$('screen-route').classList.contains('hidden')) {
-        if (S.points.length && S.points[0].role === 'start' && S.points[0].name === '내 위치') {
+        if (S.points.length && S.points[0].role === 'start' && S.points[0].name === ME_LABEL) {
           S.points[0].latlng = S.myLoc;
         }
         updateGuidance();
@@ -164,16 +165,16 @@
         '브라우저의 위치 사용이 꺼져 있어요.',
         '· 아이폰: 설정 > 개인정보 보호 및 보안 > 위치 서비스 > Safari(또는 Chrome) > “앱을 사용하는 동안”',
         '· 안드로이드: 설정 > 애플리케이션 > 인터넷(Chrome) > 권한 > 위치 > 허용',
-        '고친 뒤 아래 [다시 내 위치 찾기]를 눌러 주세요.'
+        '고친 뒤 아래 [다시 현재 내 위치 찾기]를 눌러 주세요.'
       ];
     }
     if (code === 2) {
-      return ['위치를 잡지 못했어요. 하늘이 보이는 곳이나 창가에서 [다시 내 위치 찾기]를 눌러 주세요.'];
+      return ['위치를 잡지 못했어요. 하늘이 보이는 곳이나 창가에서 [다시 현재 내 위치 찾기]를 눌러 주세요.'];
     }
     if (code === 3) {
-      return ['위치 확인이 오래 걸려요. 잠시 뒤 [다시 내 위치 찾기]를 눌러 주세요.'];
+      return ['위치 확인이 오래 걸려요. 잠시 뒤 [다시 현재 내 위치 찾기]를 눌러 주세요.'];
     }
-    return ['내 위치를 찾지 못했어요. [다시 내 위치 찾기]를 누르거나, 출발하는 곳을 직접 골라 주세요.'];
+    return ['현재 내 위치를 찾지 못했어요. [다시 현재 내 위치 찾기]를 누르거나, 출발하는 곳을 직접 골라 주세요.'];
   }
 
   function renderGpsCard() {
@@ -194,7 +195,7 @@
         d.style.marginTop = '3px';
         txt.appendChild(d);
       });
-      $('btn-gps-allow').textContent = '📍 다시 내 위치 찾기';
+      $('btn-gps-allow').textContent = '📍 다시 현재 내 위치 찾기';
     } else {
       var a = document.createElement('div');
       a.textContent = '지금 서 있는 곳에서 출발하는 길을 알려 드려요.';
@@ -202,7 +203,7 @@
       b.style.marginTop = '3px';
       b.textContent = '화면에 위치를 물으면 [허용]을 눌러 주세요. 허용하지 않아도 출발하는 곳을 직접 골라 길을 볼 수 있어요.';
       txt.appendChild(a); txt.appendChild(b);
-      $('btn-gps-allow').textContent = '📍 내 위치 쓰기 (허용)';
+      $('btn-gps-allow').textContent = '📍 현재 내 위치 사용 (허용)';
     }
   }
 
@@ -227,7 +228,7 @@
   function retryGps() {
     S.gpsState = 'idle';
     paintOriginChip();
-    notice('home-notice', '내 위치를 확인하고 있어요…');
+    notice('home-notice', '현재 내 위치를 확인하고 있어요…');
     requestGps().then(gpsOk).catch(gpsFail);
   }
 
@@ -269,7 +270,7 @@
       return { name: S.originPlace.name || '출발지', addr: S.originPlace.addr, latlng: { lat: S.originPlace.lat, lng: S.originPlace.lng }, kind: 'place' };
     }
     if (S.myLoc) {
-      return { name: '내 위치', addr: '지금 서 있는 곳', latlng: S.myLoc, kind: 'gps' };
+      return { name: ME_LABEL, addr: '지금 서 있는 곳', latlng: S.myLoc, kind: 'gps' };
     }
     return null;
   }
@@ -278,9 +279,9 @@
     var t = $('origin-text');
     if (!t) return;
     if (S.originPlace) t.textContent = '🏠 ' + (S.originPlace.name || '출발지');
-    else if (S.myLoc) t.textContent = '📍 내 위치';
+    else if (S.myLoc) t.textContent = '📍 ' + ME_LABEL;
     else if (S.gpsState === 'fail') t.textContent = '❔ 위치를 못 찾음';
-    else t.textContent = '📍 내 위치 (확인 중…)';
+    else t.textContent = '📍 ' + ME_LABEL + ' (확인 중…)';
   }
 
   /* ---------------------------------------------------------------- 장소 서비스 */
@@ -774,7 +775,7 @@
     S.meRotEl = null;
   }
 
-  /* 내 위치 + 바라보는 방향 부채꼴 */
+  /* 현재 내 위치 + 바라보는 방향 부채꼴 */
   function makeMeOverlay(latlng) {
     var wrap = document.createElement('div');
     wrap.className = 'me-wrap';
@@ -823,7 +824,7 @@
     S.lines.push(casing, main);
 
     S.points.forEach(function (p, i) {
-      var isMe = i === 0 && p.role === 'start' && p.name === '내 위치' && S.myLoc;
+      var isMe = i === 0 && p.role === 'start' && p.name === ME_LABEL && S.myLoc;
       if (isMe && S.myLoc) {
         S.meOverlay = makeMeOverlay(S.myLoc);
         S.meOverlay.setMap(map);
@@ -831,7 +832,7 @@
 
         var lab = document.createElement('div');
         lab.className = 'mk below';
-        lab.textContent = '내 위치';
+        lab.textContent = ME_LABEL;
         S.meLabelOverlay = new kakao.maps.CustomOverlay({
           position: KL(S.myLoc), content: lab, xAnchor: 0.5, yAnchor: 0, zIndex: 3
         });
@@ -886,7 +887,7 @@
     var target = S.points[idx];
     var me = S.points[0].latlng;
 
-    if (S.points[0].role === 'start' && S.points[0].name === '내 위치' && S.myLoc) {
+    if (S.points[0].role === 'start' && S.points[0].name === ME_LABEL && S.myLoc) {
       me = S.myLoc;
       S.points[0].latlng = S.myLoc;
     }
@@ -895,7 +896,7 @@
     var next = S.points[idx + 1];
 
     // 가까워지면 다음 안내로 넘어감
-    if (S.points[0].role === 'start' && S.points[0].name === '내 위치') {
+    if (S.points[0].role === 'start' && S.points[0].name === ME_LABEL) {
       if (d < 80 && idx < S.points.length - 1) {
         S.targetIdx = idx + 1;
         return updateGuidance(true);
@@ -1000,7 +1001,7 @@
   function openRoadviewHere() {
     var idx = Math.min(S.targetIdx, S.points.length - 1);
     var p = S.points[idx] || S.points[0] || null;
-    if (S.points[0] && S.points[0].name === '내 위치' && S.myLoc) {
+    if (S.points[0] && S.points[0].name === ME_LABEL && S.myLoc) {
       p = { name: '지금 이 자리', latlng: S.myLoc };
     }
     openRoadview(p);
@@ -1025,7 +1026,7 @@
       $('origin-panel').classList.add('hidden');
       $('origin-results').textContent = '';
       if (!S.myLoc) {
-        notice('home-notice', '내 위치를 다시 확인하고 있어요…');
+        notice('home-notice', '현재 내 위치를 다시 확인하고 있어요…');
         requestGps().then(gpsOk).catch(gpsFail);
       } else {
         startWatch();
