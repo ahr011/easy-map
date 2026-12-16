@@ -22,6 +22,7 @@
   var WALK_M_PER_MIN = 67;   // 시속 4km
   var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
   var ME_LABEL = '현재 내 위치';  // GPS 출발지 표기
+  var RV_STEP_M = 55;        // 로드뷰 '한 칸 앞으로' 간격(약 55m)
 
   /* ---------------------------------------------------------------- 상태 */
   var S = {
@@ -47,6 +48,10 @@
     meOverlay: null,
     meLabelOverlay: null,
     meRotEl: null,
+    rvTrack: [],        // [{latlng, name, bearing, remainM, isEnd}] 목적지까지 한 칸씩
+    rvIdx: 0,
+    rvNavBusy: false,
+    rvArrived: false,
     searchToken: 0,
     busy: false
   };
@@ -798,7 +803,10 @@
     rot.appendChild(cone);
     var dot = document.createElement('div');
     dot.className = 'me-dot';
+    var ring = document.createElement('div');
+    ring.className = 'me-ring';
     wrap.appendChild(rot);
+    wrap.appendChild(ring);
     wrap.appendChild(dot);
     S.meRotEl = rot;
     return new kakao.maps.CustomOverlay({
@@ -941,17 +949,185 @@
     });
   }
 
+  /* 카카오맵 '지도 바로가기' 링크
+   * by/walk/from/.../to/... 형식이면 앱 없이 웹에서 도보 길찾기 화면이
+   * 출발지·도착지가 이미 채워진 채로 열립니다. (2026-12-16 확인)
+   * 출발지가 GPS(현재 내 위치)여도 좌표를 반드시 넣습니다. */
+  function kakaoPlaceName(name, fallback) {
+    var n = String(name || '').replace(/[\r\n\t]+/g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!n) n = fallback;
+    return n.length > 40 ? n.slice(0, 40) : n;
+  }
+
   function updateKakaoLink(origin, dest) {
     var a = $('btn-kakaomap');
-    var to = '/to/' + encodeURIComponent(dest.placeName || dest.name) + ',' + dest.lat + ',' + dest.lng;
-    var from = '';
-    if (origin.kind === 'place') {
-      from = '/from/' + encodeURIComponent(origin.name) + ',' + origin.latlng.lat + ',' + origin.latlng.lng;
+    if (!a || !dest) return;
+    var from = S.myLoc || (origin && origin.latlng) || null;
+    var to = encodeURIComponent(kakaoPlaceName(dest.placeName || dest.name, '도착지')) +
+      ',' + Number(dest.lat).toFixed(6) + ',' + Number(dest.lng).toFixed(6);
+
+    if (from) {
+      var oName = encodeURIComponent(kakaoPlaceName((origin && origin.name) || ME_LABEL, ME_LABEL));
+      a.href = 'https://map.kakao.com/link/by/walk/from/' + oName +
+        ',' + Number(from.lat).toFixed(6) + ',' + Number(from.lng).toFixed(6) +
+        '/to/' + to;
+    } else {
+      a.href = 'https://map.kakao.com/link/to/' + to;
     }
-    a.href = 'https://map.kakao.com/link' + from + to;
+    a.textContent = '🗺️ 앱 설치 없이 카카오맵 보기';
   }
 
   /* ---------------------------------------------------------------- 로드뷰 */
+  /* 약도 경로(출발 → 큰 길잡이 → 도착)를 따라 약 55m 간격으로 만든 지점들.
+   * 각 지점마다 '다음 지점을 향한 방위각(bearing)'과 '목적지까지 남은 거리'를 가집니다. */
+  function buildTrack(pts) {
+    if (!pts || pts.length < 2) return [];
+    var raw = [{ latlng: pts[0].latlng, target: pts[1].name }];
+    var acc = 0, nextAt = RV_STEP_M;
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1].latlng, b = pts[i].latlng;
+      var d = hav(a, b);
+      if (d < 1) continue;
+      while (nextAt <= acc + d) {
+        raw.push({ latlng: lerp(a, b, (nextAt - acc) / d), target: pts[i].name });
+        nextAt += RV_STEP_M;
+      }
+      acc += d;
+    }
+    var endLL = pts[pts.length - 1].latlng;
+    var lastRaw = raw[raw.length - 1];
+    if (hav(lastRaw.latlng, endLL) > 12) raw.push({ latlng: endLL, target: pts[pts.length - 1].name });
+    else lastRaw.latlng = endLL;
+
+    var track = [];
+    for (var k = 0; k < raw.length; k++) {
+      var here = raw[k].latlng;
+      var nxt = raw[k + 1] ? raw[k + 1].latlng : null;
+      var brg = nxt ? bearing(here, nxt)
+        : (track.length ? track[track.length - 1].bearing : bearing(here, endLL));
+      var remain = 0, prev = here;
+      for (var m = k + 1; m < raw.length; m++) { remain += hav(prev, raw[m].latlng); prev = raw[m].latlng; }
+      track.push({
+        latlng: here, name: raw[k].target, bearing: brg,
+        remainM: remain, isEnd: k === raw.length - 1
+      });
+    }
+    return track;
+  }
+
+  function trackIdxNearest(latlng) {
+    var best = 0, bestD = Infinity;
+    for (var i = 0; i < S.rvTrack.length; i++) {
+      var d = hav(latlng, S.rvTrack[i].latlng);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  function rvDestName() {
+    return (S.dest && (S.dest.name || S.dest.placeName)) || '도착지';
+  }
+
+  function rvOriginName() {
+    if (S.points.length && S.points[0].role === 'start') {
+      return shortName(S.points[0].name) || ME_LABEL;
+    }
+    return ME_LABEL;
+  }
+
+  function paintRvBar() {
+    var nav = $('rv-nav'), txt = $('rv-prog-text'), fill = $('rv-bar-fill');
+    var next = $('btn-rv-next'), prev = $('btn-rv-prev'), arr = $('rv-arrive');
+    if (!nav) return;
+
+    var n = S.rvTrack.length;
+    if (n < 2) {
+      // 경로 없이 한 지점만 볼 때는 따라가기 바를 숨깁니다
+      nav.classList.add('hidden');
+      if (next) { next.disabled = false; next.classList.remove('done'); next.textContent = '⬆️ 목적지로 앞으로'; }
+      if (prev) prev.disabled = false;
+      if (arr) arr.classList.add('hidden');
+      return;
+    }
+
+    nav.classList.remove('hidden');
+    var i = Math.max(0, Math.min(n - 1, S.rvIdx));
+    var step = S.rvTrack[i];
+    txt.textContent = rvOriginName() + ' → ' + rvDestName() +
+      ' (' + (i + 1) + ' / ' + n + '단계 · 남은 거리 약 ' +
+      (step.remainM < 15 ? '0m' : fmtDist(step.remainM)) + ')';
+    if (fill) fill.style.width = Math.round(((i + 1) / n) * 100) + '%';
+
+    if (prev) prev.disabled = i <= 0;
+    if (next) {
+      next.disabled = !!S.rvArrived;
+      next.classList.toggle('done', !!S.rvArrived);
+      next.textContent = S.rvArrived ? '🎉 도착!' : '⬆️ 목적지로 앞으로';
+    }
+    if (arr) arr.classList.toggle('hidden', !S.rvArrived);
+  }
+
+  function rvFlash(text, ms) {
+    rvMessage(text);
+    clearTimeout(rvFlash.t);
+    rvFlash.t = setTimeout(function () { rvMessage(''); }, ms || 1500);
+  }
+
+  /* 카메라를 지정한 방위각(0=북쪽, 시계방향)으로 돌립니다 */
+  function aimAt(deg) {
+    if (!S.rv) return;
+    var pan = Math.round((((Number(deg) || 0) % 360) + 360) % 360);
+    var put = function () {
+      try { S.rv.setViewpoint({ pan: pan, tilt: 0, zoom: 0 }); } catch (e) { }
+    };
+    setTimeout(put, 100);
+    setTimeout(put, 360);
+  }
+
+  /* 한 칸 이동: 파노라마를 불러오고 목적지 진행 방향을 바라보게 합니다 */
+  function rvGo(idx, opts) {
+    if (!S.rv || !S.rvTrack.length) return;
+    var skips = (opts && opts.skips) || 0;
+    var isFwd = !(opts && opts.dir === -1);
+    var n = S.rvTrack.length;
+    idx = Math.max(0, Math.min(n - 1, idx));
+    if (S.rvNavBusy && !(opts && opts.force)) return;
+
+    var prevPano = null;
+    try { prevPano = S.rv.getPanoId(); } catch (e) { }
+
+    S.rvNavBusy = true;
+    S.rvIdx = idx;
+    S.rvArrived = idx >= n - 1;
+    rvMessage('');
+    paintRvBar();
+
+    var step = S.rvTrack[idx];
+
+    // 같은 사진이 다시 걸리면 사진이 바뀔 때까지 앞으로 더 나아갑니다
+    var advance = function () {
+      S.rvNavBusy = false;
+      if (skips < 8 && idx < n - 1) { rvGo(idx + 1, { skips: skips + 1 }); return true; }
+      return false;
+    };
+
+    var shown = function (id) {
+      if (id && id === prevPano && isFwd && advance()) return;
+      S.rvNavBusy = false;
+      aimAt(step.bearing);
+    };
+
+    loadNearestPano(step.latlng, 70, function (id) {
+      if (id) { shown(id); return; }
+      loadNearestPano(step.latlng, 190, function (id2) {
+        if (id2) { shown(id2); return; }
+        S.rvNavBusy = false;
+        if (advance()) { rvFlash('이 구간은 사진이 없어 다음 칸으로 넘어갔어요'); return; }
+        rvMessage('이 근처에는 로드뷰 사진이 없어요.\n[⬅️ 이전]을 눌러 돌아가 보세요.');
+      });
+    });
+  }
+
   function openRoadview(p) {
     var pos = p && p.latlng ? p.latlng : (S.myLoc || (S.points[0] && S.points[0].latlng));
     if (!pos) {
@@ -959,9 +1135,16 @@
       return;
     }
     S.rvPoint = pos;
-    $('rv-title').textContent = p ? p.name : '지금 이 자리';
+    S.rvTrack = buildTrack(S.points);
+    S.rvIdx = S.rvTrack.length ? trackIdxNearest(pos) : 0;
+    S.rvArrived = false;
+    S.rvNavBusy = false;
+    $('rv-title').textContent = S.rvTrack.length > 1
+      ? (rvDestName() + ' 가는 길')
+      : (p ? p.name : '지금 이 자리');
     show('roadview');
     rvMessage('실제 사진을 불러오는 중…');
+    paintRvBar();
 
     requestAnimationFrame(function () {
       setTimeout(function () {
@@ -973,6 +1156,7 @@
           } else {
             S.rv.relayout();
           }
+          if (S.rvTrack.length > 1) { rvGo(S.rvIdx, { force: true }); return; }
           loadNearestPano(pos, 80, function (id) {
             if (id) return;
             loadNearestPano(pos, 200, function (id2) {
@@ -1055,6 +1239,8 @@
 
     on($('btn-home'), 'click', function () { show('home'); renderFavs(); });
     on($('btn-roadview'), 'click', openRoadviewHere);
+    on($('btn-rv-prev'), 'click', function () { rvGo(S.rvIdx - 1, { dir: -1 }); });
+    on($('btn-rv-next'), 'click', function () { rvGo(S.rvIdx + 1); });
     on($('btn-rv-back'), 'click', function () { show('route'); relayoutMapSoon(); });
     on($('btn-rv-back2'), 'click', function () { show('route'); relayoutMapSoon(); });
 

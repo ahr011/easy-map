@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="icon-180.png" />
-<link rel="stylesheet" href="style.css?v=7" />
+<link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
 
@@ -122,7 +122,7 @@
 
   <div class="bottom-bar">
     <button id="btn-roadview" class="big-btn primary rv-btn" type="button">📷 지금 이 자리 실제 사진 보기</button>
-    <a id="btn-kakaomap" class="big-btn ghost" href="#" target="_blank" rel="noopener">카카오맵 앱으로 길찾기</a>
+    <a id="btn-kakaomap" class="big-btn ghost" href="#" target="_blank" rel="noopener">🗺️ 앱 설치 없이 카카오맵 보기</a>
   </div>
 </section>
 
@@ -138,12 +138,28 @@
   <div id="roadview" class="roadview"></div>
   <div id="rv-msg" class="rv-msg hidden"></div>
   <div class="rv-foot">
-    <button id="btn-rv-back2" class="big-btn primary" type="button">🗺️ 약도로 돌아가기</button>
-    <p class="rv-hint">사진을 손가락으로 끌면 둘러볼 수 있어요</p>
+    <div class="rv-foot-inner">
+      <p class="rv-guide">길 따라가기는 아래 <b>[⬆️ 목적지로 앞으로]</b>만 누르세요</p>
+      <div id="rv-nav" class="hidden">
+        <div class="rv-prog">
+          <div id="rv-prog-text" class="rv-prog-text">현재 내 위치 → 도착지</div>
+          <div class="rv-bar"><div id="rv-bar-fill" class="rv-bar-fill"></div></div>
+        </div>
+      </div>
+      <div id="rv-arrive" class="rv-arrive hidden">🎉 목적지에 도착했어요!</div>
+      <div class="rv-nav-row">
+        <button id="btn-rv-prev" class="rv-nav-btn prev" type="button">⬅️ 이전</button>
+        <button id="btn-rv-next" class="rv-nav-btn next" type="button">⬆️ 목적지로 앞으로</button>
+      </div>
+      <div class="rv-foot-row">
+        <button id="btn-rv-back2" class="rv-back-btn" type="button">🗺️ 약도로 돌아가기</button>
+        <p class="rv-hint">사진을 손가락으로 끌면 둘러볼 수 있어요</p>
+      </div>
+    </div>
   </div>
 </section>
 
-<script src="config.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="config.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
