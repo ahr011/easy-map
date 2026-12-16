@@ -4,5 +4,5 @@
  * 플랫폼 > Web > 사이트 도메인에 https://ahr011.github.io 가 등록되어 있어야 합니다.
  */
 window.EASYMAP_CONFIG = {
-  kakaoKey: 'f8dab401b7d002655b4df23026b97da2'
+  kakaoKey: 'f8dab401b7d002655b61738de5a247a2'
 };
