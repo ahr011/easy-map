@@ -52,6 +52,8 @@
     rvIdx: 0,
     rvNavBusy: false,
     rvArrived: false,
+    rvAimTarget: null,
+    rvAimBound: false,
     searchToken: 0,
     busy: false
   };
@@ -1078,15 +1080,16 @@
    * (2026-12-16 확인) 실제로 시점이 맞을 때까지 잠깐 동안 다시 맞춥니다. */
   function aimAt(deg) {
     if (!S.rv) return;
-    var pan = Math.round((((Number(deg) || 0) % 360) + 360) % 360);
-    var target = { pan: pan, tilt: 0, zoom: 0 };
-    var tries = 0;
-    S.rvAimSeq = (S.rvAimSeq || 0) + 1;
-    var seq = S.rvAimSeq;
-    clearInterval(S.rvAimTimer);
+    S.rvAimTarget = Math.round((((Number(deg) || 0) % 360) + 360) % 360);
+    aimLoop(S.rvAimTarget, 20);
+  }
 
+  function aimLoop(pan, maxTries) {
+    if (!S.rv || typeof pan !== 'number') return;
+    clearInterval(S.rvAimTimer);
+    var tries = 0;
     var attempt = function () {
-      if (seq !== S.rvAimSeq || !S.rv) { clearInterval(S.rvAimTimer); return; }
+      if (!S.rv) { clearInterval(S.rvAimTimer); return; }
       tries++;
       var v = null;
       try { v = S.rv.getViewpoint(); } catch (e) { }
@@ -1095,13 +1098,26 @@
         diff = ((v.pan - pan) % 360 + 360) % 360;
         if (diff > 180) diff = 360 - diff;
       }
-      if (diff <= 2.5) { clearInterval(S.rvAimTimer); return; }
-      try { S.rv.setViewpoint(target); } catch (e) { }
-      if (tries > 12) clearInterval(S.rvAimTimer);   // 약 3초 동안에도 안 되면 그만
+      if (diff <= 2.5) { clearInterval(S.rvAimTimer); return; }   // 이미 목적지 방향
+      try { S.rv.setViewpoint({ pan: pan, tilt: 0, zoom: 0 }); } catch (e) { }
+      if (tries >= maxTries) clearInterval(S.rvAimTimer);
     };
-
     attempt();
     S.rvAimTimer = setInterval(attempt, 250);
+  }
+
+  /* 파노라마가 (늦게) 바뀌면 그때 다시 진행 방향으로 맞춥니다 */
+  function bindRvAim() {
+    if (!S.rv || S.rvAimBound) return;
+    S.rvAimBound = true;
+    var again = function () {
+      if (typeof S.rvAimTarget !== 'number') return;
+      setTimeout(function () { aimLoop(S.rvAimTarget, 16); }, 120);
+    };
+    try {
+      kakao.maps.event.addListener(S.rv, 'panoid_changed', again);
+      kakao.maps.event.addListener(S.rv, 'init', again);
+    } catch (e) { }
   }
 
   /* 한 칸 이동: 파노라마를 불러오고 목적지 진행 방향을 바라보게 합니다 */
@@ -1175,6 +1191,7 @@
           if (!S.rv) {
             S.rv = new kakao.maps.Roadview(cont);
             S.rvClient = new kakao.maps.RoadviewClient();
+            bindRvAim();
           } else {
             S.rv.relayout();
           }
