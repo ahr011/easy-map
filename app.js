@@ -1112,24 +1112,61 @@
   }
 
   /* ---------------------------------------------------------------- 시작 */
+  function loadKakao() {
+    return new Promise(function (resolve, reject) {
+      var cfg = window.EASYMAP_CONFIG || {};
+      var key = cfg.kakaoKey;
+      if (!key) { reject(new Error('no-key')); return; }
+      if (window.kakao && window.kakao.maps) { resolve(); return; }
+      var done = false;
+      var s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + encodeURIComponent(key) + '&libraries=services&autoload=false';
+      s.onload = function () { if (done) return; done = true; resolve(); };
+      s.onerror = function () { if (done) return; done = true; reject(new Error('sdk-load-failed')); };
+      document.head.appendChild(s);
+      setTimeout(function () {
+        if (done) return;
+        done = true;
+        if (window.kakao && window.kakao.maps) resolve();
+        else reject(new Error('sdk-timeout'));
+      }, 12000);
+    });
+  }
+
+  function sdkFail(err) {
+    notice('home-notice',
+      '지도(카카오맵)를 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요. 계속 안 되면 지도 열쇠(카카오 JavaScript 키)가 이 사이트 주소에 등록되어 있는지 확인해야 해요.',
+      { error: true, actions: [{ label: '🔄 다시 시도', fn: function () { location.reload(); } }] });
+    var el = $('home-notice');
+    if (el) {
+      var small = document.createElement('div');
+      small.style.cssText = 'margin-top:8px;font-size:14px;font-weight:600;opacity:.75';
+      small.textContent = '진단: ' + ((err && err.message) || 'sdk-error');
+      el.appendChild(small);
+    }
+  }
+
   function boot() {
     bind();
     renderFavs();
     paintOriginChip();
+    renderGpsCard();
 
-    if (typeof kakao === 'undefined' || !kakao.maps) {
-      notice('home-notice', '지도 서비스를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.', { error: true });
-      return;
-    }
-    if (kakao.maps.load) {
-      kakao.maps.load(function () {
+    loadKakao().then(function () {
+      if (!window.kakao || !kakao.maps) throw new Error('kakao-missing');
+      if (kakao.maps.load) {
+        kakao.maps.load(function () {
+          S.ready = true;
+          initGps();
+        });
+      } else {
         S.ready = true;
         initGps();
-      });
-    } else {
-      S.ready = true;
-      initGps();
-    }
+      }
+    }).catch(function (err) {
+      sdkFail(err);
+    });
   }
 
   if (document.readyState === 'loading') {
