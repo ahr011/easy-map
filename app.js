@@ -400,7 +400,7 @@
       if (!list.length) { box.appendChild(emptyLine('찾는 곳이 없어요. 다른 이름으로 적어 보세요.')); return; }
       list.forEach(function (p) {
         box.appendChild(placeCard(p, {
-          icon: '🏁', goLabel: '출발',
+          icon: '📍', goLabel: '출발',
           onPick: function (d) {
             S.originPlace = { name: d.placeName, addr: d.addr, lat: d.lat, lng: d.lng };
             paintOriginChip();
@@ -652,7 +652,7 @@
     }
 
     var pts = [];
-    pts.push({ role: 'start', name: origin.name, kindIcon: '🏁', kindLabel: '여기서 출발해요', addr: origin.addr || '', latlng: A, legFromPrev: 0 });
+    pts.push({ role: 'start', name: origin.name, kindIcon: '📍', kindLabel: '여기서 출발해요', addr: origin.addr || '', latlng: A, legFromPrev: 0 });
     stops.forEach(function (s, idx) {
       pts.push({
         role: 'stop', name: s.name, kindIcon: s.cat.icon, kindLabel: s.cat.label + ' · 큰 길잡이 ' + (idx + 1),
