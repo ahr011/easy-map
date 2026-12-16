@@ -1983,6 +1983,47 @@
     }
   }
 
+  /* 뮤즈·피클이 만든 링크로 바로 열기: ?to=목적지&from=출발지&mode=walk|transit
+     좌표를 알면 ?to=이름&lat=위도&lng=경도 로 정확히 지정할 수 있습니다 */
+  function openDeepLink() {
+    var params;
+    try { params = new URLSearchParams(location.search); } catch (e) { return; }
+    var to = (params.get('to') || params.get('dest') || '').trim();
+    if (!to) return;
+    var from = (params.get('from') || '').trim();
+    var mode = params.get('mode') === 'transit' ? 'transit' : params.get('mode') === 'walk' ? 'walk' : null;
+    var lat = parseFloat(params.get('lat')), lng = parseFloat(params.get('lng'));
+    var goDest = function () {
+      if (isFinite(lat) && isFinite(lng)) {
+        goTo({ name: to, placeName: to, addr: '', lat: lat, lng: lng }, mode ? { mode: mode } : null);
+        return;
+      }
+      $('q').value = to;
+      keywordSearch(to, function (list) {
+        if (!list.length) { doHomeSearch(); return; }
+        var exact = list.filter(function (p) { return p.place_name === to; });
+        if (exact.length === 1 || list.length === 1) {
+          goTo(placeToDest(exact[0] || list[0]), mode ? { mode: mode } : null);
+        } else {
+          renderHomeResults(list);
+          notice('home-notice', '“' + to + '” 중 어디로 갈까요? 아래에서 골라 주세요.');
+        }
+      });
+    };
+    if (from) {
+      keywordSearch(from, function (list) {
+        if (list.length) {
+          var d = placeToDest(list[0]);
+          S.originPlace = { name: d.placeName, addr: d.addr, lat: d.lat, lng: d.lng };
+          paintOriginChip(); renderGpsCard();
+        }
+        goDest();
+      });
+    } else {
+      goDest();
+    }
+  }
+
   function boot() {
     bind();
     autoCompass();
@@ -1996,10 +2037,12 @@
         kakao.maps.load(function () {
           S.ready = true;
           initGps();
+          openDeepLink();
         });
       } else {
         S.ready = true;
         initGps();
+        openDeepLink();
       }
     }).catch(function (err) {
       sdkFail(err);
