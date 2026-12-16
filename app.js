@@ -8,12 +8,13 @@
   /* ---------------------------------------------------------------- 상수 */
   var CATS = [
     { code: 'SW8', label: '지하철역', icon: '🚇', prio: 0 },
-    { code: 'MT1', label: '대형마트', icon: '🛒', prio: 60 },
-    { code: 'HP8', label: '병원', icon: '🏥', prio: 80 },
-    { code: 'PO3', label: '공공기관', icon: '🏛️', prio: 120 },
-    { code: 'BK9', label: '은행', icon: '🏦', prio: 150 }
+    { code: 'MT1', label: '대형마트', icon: '🛒', prio: 50 },
+    { code: 'PO3', label: '공공기관', icon: '🏛️', prio: 90 },
+    { code: 'BK9', label: '은행', icon: '🏦', prio: 130 },
+    { code: 'HP8', label: '병원', icon: '🏥', prio: 170 }
   ];
   var FAV_KEY = 'easymap.favorites.v1';
+  var SMALL_CLINIC = /(의원|치과|한의원|약국|동물|요양|보건소|클리닉)/;
   var WALK_M_PER_MIN = 67;   // 시속 4km
   var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
 
@@ -176,7 +177,7 @@
     var card = $('gps-card');
     var txt = $('gps-card-text');
     if (!card || !txt) return;
-    if (S.gpsState === 'ok') { card.classList.add('hidden'); return; }
+    if (S.gpsState === 'ok' || S.originPlace) { card.classList.add('hidden'); return; }
     card.classList.remove('hidden');
     txt.textContent = '';
     if (S.gpsState === 'fail') {
@@ -184,7 +185,7 @@
       head.textContent = '📍 위치를 쓰려면 허용이 필요해요';
       head.style.cssText = 'font-weight:900;font-size:20px;margin-bottom:6px;color:#7a1712';
       txt.appendChild(head);
-      gpsErrorLines(null).forEach(function (line) {
+      gpsErrorLines({ code: S.gpsCode }).forEach(function (line) {
         var d = document.createElement('div');
         d.textContent = line;
         d.style.marginTop = '3px';
@@ -217,6 +218,7 @@
     S.gpsCode = (err && err.code) || 0;
     paintOriginChip();
     renderGpsCard();
+    notice('home-notice', '');
   }
 
   function retryGps() {
@@ -404,6 +406,7 @@
           onPick: function (d) {
             S.originPlace = { name: d.placeName, addr: d.addr, lat: d.lat, lng: d.lng };
             paintOriginChip();
+            renderGpsCard();
             notice('home-notice', '');
             $('origin-panel').classList.add('hidden');
             $('origin-results').textContent = '';
@@ -613,8 +616,11 @@
             var projx = vx * t, projy = vy * t;
             var perp = Math.sqrt(Math.pow(px - projx, 2) + Math.pow(py - projy, 2));
             var maxPerp = Math.min(500, Math.max(220, total * 0.18));
-            if (t < 0.12 || t > 0.9 || perp > maxPerp) continue;
+            if (t < 0.18 || t > 0.85 || perp > maxPerp) continue;
             var cat = CATS[k];
+            // 동네 작은 의원·동물병원은 길잡이로 삼기 어렵습니다
+            if (cat.code === 'HP8' && (SMALL_CLINIC.test(p.place_name) || /과$/.test(p.place_name))) continue;
+            if (hav(A, pt) < 200 || hav(pt, B) < 200) continue;
             cands.push({
               t: t, perp: perp,
               score: perp + cat.prio,
@@ -627,19 +633,25 @@
         }
       }
 
-      // 진행 구간을 나눠 구간마다 가장 좋은 랜드마크 하나
-      var bands = Math.min(wantStops, cands.length);
-      var lo = 0.12, hi = 0.9, used = {};
+      // 진행 구간을 나눠 구간마다 가장 좋은 랜드마크 하나 (같은 종류는 되도록 피함)
+      var bands = Math.min(wantStops, 3);
+      var lo = 0.18, hi = 0.85;
+      var usedNames = {}, usedCats = {};
       for (var b = 0; b < bands; b++) {
         var bl = lo + (hi - lo) * (b / bands);
         var bh = lo + (hi - lo) * ((b + 1) / bands);
-        var best = null;
+        var best = null, bestScore = Infinity;
         for (var m = 0; m < cands.length; m++) {
           var cd = cands[m];
-          if (cd.t < bl || cd.t >= bh || used[cd.name + cd.t]) continue;
-          if (!best || cd.score < best.score) best = cd;
+          if (cd.t < bl || cd.t >= bh || usedNames[cd.name + '@' + cd.t]) continue;
+          var sc = cd.score + (usedCats[cd.cat.code] ? 320 : 0);
+          if (sc < bestScore) { bestScore = sc; best = cd; }
         }
-        if (best) { used[best.name + best.t] = 1; stops.push(best); }
+        if (best) {
+          usedNames[best.name + '@' + best.t] = 1;
+          usedCats[best.cat.code] = 1;
+          stops.push(best);
+        }
       }
       stops.sort(function (x, y) { return x.t - y.t; });
 
@@ -875,7 +887,7 @@
 
     var brg = bearing(me, target.latlng);
     var headingOn = S.compassOn && typeof S.heading === 'number';
-    var dirTxt = headingOn ? relName(brg - S.heading) : dirName(brg) + ' 쪽';
+    var dirTxt = headingOn ? relName(brg - S.heading) : dirName(brg);
 
     if (target.role === 'end' && d < 60) {
       mainEl.textContent = '도착했어요!';

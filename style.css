@@ -32,7 +32,7 @@ body{
 
 .screen{
   max-width:640px;margin:0 auto;
-  padding:18px 16px 140px;
+  padding:18px 16px 210px;
   min-height:100vh;
 }
 .screen.rv-screen{padding:0;max-width:none}
