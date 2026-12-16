@@ -1038,7 +1038,7 @@
   }
 
   function paintRvBar() {
-    var nav = $('rv-nav'), txt = $('rv-prog-text'), fill = $('rv-bar-fill');
+    var nav = $('rv-nav'), txt = $('rv-prog-text'), sub = $('rv-prog-sub'), fill = $('rv-bar-fill');
     var next = $('btn-rv-next'), prev = $('btn-rv-prev'), arr = $('rv-arrive');
     if (!nav) return;
 
@@ -1055,9 +1055,11 @@
     nav.classList.remove('hidden');
     var i = Math.max(0, Math.min(n - 1, S.rvIdx));
     var step = S.rvTrack[i];
-    txt.textContent = rvOriginName() + ' → ' + rvDestName() +
-      ' (' + (i + 1) + ' / ' + n + '단계 · 남은 거리 약 ' +
-      (step.remainM < 15 ? '0m' : fmtDist(step.remainM)) + ')';
+    txt.textContent = shortName(rvOriginName()) + ' → ' + shortName(rvDestName());
+    if (sub) {
+      sub.textContent = (i + 1) + ' / ' + n + '단계 · 남은 거리 약 ' +
+        (step.remainM < 15 ? '0m' : fmtDist(step.remainM));
+    }
     if (fill) fill.style.width = Math.round(((i + 1) / n) * 100) + '%';
 
     if (prev) prev.disabled = i <= 0;
