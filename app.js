@@ -8,13 +8,16 @@
   /* ---------------------------------------------------------------- 상수 */
   var CATS = [
     { code: 'SW8', label: '지하철역', icon: '🚇', prio: 0 },
-    { code: 'MT1', label: '대형마트', icon: '🛒', prio: 50 },
+    { code: 'MT1', label: '대형마트', icon: '🛒', prio: 40 },
+    { code: 'SC4', label: '학교', icon: '🏫', prio: 70 },
     { code: 'PO3', label: '공공기관', icon: '🏛️', prio: 90 },
-    { code: 'BK9', label: '은행', icon: '🏦', prio: 130 },
-    { code: 'HP8', label: '병원', icon: '🏥', prio: 170 }
+    { code: 'CT1', label: '문화시설', icon: '🏛️', prio: 120 },
+    { code: 'BK9', label: '은행', icon: '🏦', prio: 160 },
+    { code: 'HP8', label: '병원', icon: '🏥', prio: 200 }
   ];
   var FAV_KEY = 'easymap.favorites.v1';
   var SMALL_CLINIC = /(의원|치과|한의원|약국|동물|요양|보건소|클리닉)/;
+  var NOT_A_BUILDING = /(ATM|자동화점|365코너|무인|주차장|충전소|편의점|부스)/i;
   var WALK_M_PER_MIN = 67;   // 시속 4km
   var ROAD_FACTOR = 1.25;    // 직선거리 → 실제 걷는 거리 보정
 
@@ -182,7 +185,7 @@
     txt.textContent = '';
     if (S.gpsState === 'fail') {
       var head = document.createElement('div');
-      head.textContent = '📍 위치를 쓰려면 허용이 필요해요';
+      head.textContent = '허용이 필요해요';
       head.style.cssText = 'font-weight:900;font-size:20px;margin-bottom:6px;color:#7a1712';
       txt.appendChild(head);
       gpsErrorLines({ code: S.gpsCode }).forEach(function (line) {
@@ -592,8 +595,8 @@
     var stops = [];
 
     if (wantStops > 0 && kakao.maps.services) {
-      var samples = wantStops >= 3 ? [0.18, 0.38, 0.58, 0.78] : wantStops === 2 ? [0.3, 0.65] : [0.5];
-      var radius = Math.max(400, Math.min(1500, Math.round(total * 0.22)));
+      var samples = wantStops >= 2 ? [0.26, 0.5, 0.74] : [0.5];
+      var radius = Math.max(450, Math.min(2000, Math.round(total * 0.3)));
       var cands = [];
       var seen = {};
       for (var i = 0; i < samples.length; i++) {
@@ -620,7 +623,8 @@
             var cat = CATS[k];
             // 동네 작은 의원·동물병원은 길잡이로 삼기 어렵습니다
             if (cat.code === 'HP8' && (SMALL_CLINIC.test(p.place_name) || /과$/.test(p.place_name))) continue;
-            if (hav(A, pt) < 200 || hav(pt, B) < 200) continue;
+            if (NOT_A_BUILDING.test(p.place_name)) continue;
+            if (hav(A, pt) < 220 || hav(pt, B) < 200) continue;
             cands.push({
               t: t, perp: perp,
               score: perp + cat.prio,
@@ -847,6 +851,13 @@
   }
 
   /* ---------------------------------------------------------------- 안내 문장 */
+  function shortName(name) {
+    if (!name) return '';
+    var n = name.replace(/\([^)]*\)/g, '').trim();
+    if (n.length > 15) n = n.slice(0, 14) + '…';
+    return n;
+  }
+
   function relName(rel) {
     rel = ((rel % 360) + 360) % 360;
     if (rel < 22 || rel >= 338) return '바로 앞';
@@ -893,7 +904,7 @@
       mainEl.textContent = '도착했어요!';
       subEl.textContent = target.name;
     } else {
-      mainEl.textContent = target.name + '까지 ' + fmtDist(d);
+      mainEl.textContent = shortName(target.name) + '까지 ' + fmtDist(d);
       var sub = '약 ' + fmtMin(d) + ' · ' + dirTxt;
       if (next) sub += ' · 지나면 ' + next.name;
       subEl.textContent = sub;
