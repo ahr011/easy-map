@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="icon-180.png" />
-<link rel="stylesheet" href="style.css?v=13" />
+<link rel="stylesheet" href="style.css?v=14" />
 </head>
 <body>
 
@@ -88,7 +88,7 @@
     <button id="btn-fav-cancel" class="big-btn ghost" type="button">그만두기</button>
   </section>
 
-  <p class="foot-note">지도·로드뷰 사진: 카카오맵</p>
+  <p class="foot-note">지도·로드뷰 사진: 카카오맵 · 도보 경로: OpenStreetMap 기여자</p>
 </section>
 
 <!-- ============ 약도 화면 ============ -->
@@ -117,11 +117,12 @@
     <button id="btn-compass" class="compass-btn float" type="button" aria-pressed="false">🧭 나침반 켜기</button>
   </div>
 
-  <h2 class="sec-title">이렇게 가세요</h2>
+  <h2 class="sec-title">길찾기 빠른 요약</h2>
+  <p class="summary-hint">지도나 아래 카드에서 <b>번호</b>를 누르면 그 자리 실제 사진이 보여요. 1번부터 순서대로 찾아가세요.</p>
   <div id="steps" class="steps" aria-live="polite"></div>
 
   <div class="bottom-bar">
-    <button id="btn-roadview" class="big-btn primary rv-btn" type="button">📷 지금 이 자리 실제 사진 보기</button>
+    <button id="btn-roadview" class="big-btn primary rv-btn" type="button">📷 1번부터 사진으로 보기</button>
     <a id="btn-kakaomap" class="big-btn ghost" href="#" target="_blank" rel="noopener">🗺️ 앱 설치 없이 카카오맵 보기</a>
   </div>
 </section>
@@ -139,7 +140,7 @@
   <div id="rv-msg" class="rv-msg hidden"></div>
   <div class="rv-foot">
     <div class="rv-foot-inner">
-      <p class="rv-guide">길 따라가기는 아래 <b>[⬆️ 목적지로 앞으로]</b>만 누르세요</p>
+      <p class="rv-guide">아래 <b>번호</b>를 누르면 그 자리 사진으로 바로 이동해요</p>
       <div id="rv-nav" class="hidden">
         <div class="rv-prog">
           <div id="rv-prog-text" class="rv-prog-text">현재 내 위치 → 도착지</div>
@@ -148,10 +149,7 @@
         </div>
       </div>
       <div id="rv-arrive" class="rv-arrive hidden">🎉 목적지에 도착했어요!</div>
-      <div class="rv-nav-row">
-        <button id="btn-rv-prev" class="rv-nav-btn prev" type="button">⬅️ 이전</button>
-        <button id="btn-rv-next" class="rv-nav-btn next" type="button">⬆️ 목적지로 앞으로</button>
-      </div>
+      <div id="rv-nums" class="rv-nums" aria-label="빠른 요약 번호로 이동"></div>
       <div class="rv-foot-row">
         <button id="btn-rv-back2" class="rv-back-btn" type="button">🗺️ 약도로 돌아가기</button>
         <p class="rv-hint">사진을 손가락으로 끌면 둘러볼 수 있어요</p>
@@ -160,7 +158,7 @@
   </div>
 </section>
 
-<script src="config.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="config.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
