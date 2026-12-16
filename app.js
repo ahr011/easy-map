@@ -5,6 +5,16 @@
 (function () {
   'use strict';
 
+  /* iOS Safari/Chrome 아래 도구막대에 가리지 않게 실제 보이는 높이를 맞춥니다 */
+  function fitVisibleHeight() {
+    var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+    if (h) document.documentElement.style.setProperty('--app-height', h + 'px');
+  }
+  fitVisibleHeight();
+  window.addEventListener('resize', fitVisibleHeight);
+  window.addEventListener('orientationchange', function () { setTimeout(fitVisibleHeight, 250); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fitVisibleHeight);
+
   /* ---------------------------------------------------------------- 상수 */
   var CATS = [
     { code: 'SW8', label: '지하철역', icon: '🚇', prio: 0 },
