@@ -7,5 +7,5 @@ window.EASYMAP_CONFIG = {
   kakaoKey: 'f8dab401b7d002655b61738de5a247a2',
   // 카카오 도보/대중교통 경로 프록시 주소 (proxy/README.md 참고).
   // 비어 있으면 OpenStreetMap 도보 경로로 동작합니다.
-  routeProxyUrl: ''
+  routeProxyUrl: 'https://easy-map-route-proxy.ahr011.workers.dev'
 };
